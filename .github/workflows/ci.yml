@@ -39,7 +39,7 @@ jobs:
           persist-credentials: false
       - name: Download pinned Blender 4.3.2
         run: |
-          curl -fL --retry 3 https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          curl -fL --retry 3 --retry-all-errors --retry-max-time 120 https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o /tmp/blender.tar.xz
           echo "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6  /tmp/blender.tar.xz" | sha256sum -c -
           mkdir -p /tmp/jam-blender
           tar -xf /tmp/blender.tar.xz -C /tmp/jam-blender --strip-components=1
@@ -61,6 +61,12 @@ jobs:
         run: |
           set -o pipefail
           python3 tests/host/check_batch_blender.py 2>&1 | tee test-logs/batch.log
+      - name: Run benchmark smoke checks
+        env:
+          JAM_BLENDER_PACKAGE: /tmp/jam-package
+        run: |
+          set -o pipefail
+          python3 scripts/benchmark.py --sizes 10 50 --repeat 1 --export-count 4 --output test-logs/benchmark
       - uses: actions/upload-artifact@v7
         if: always()
         with:
