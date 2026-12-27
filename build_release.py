@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "2.4.0"
+VERSION = "2.5.0"
 DIST = ROOT / "dist"
 CORE = ROOT / "Common" / "jam_ta_core"
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
@@ -47,6 +47,7 @@ def build_blender() -> Path:
             shutil.copy2(ROOT / "Blender" / name, stage / name)
         _copy_core(stage)
         shutil.copy2(ROOT / "README.md", stage / "README.md")
+        shutil.copytree(ROOT / "docs", stage / "docs")
         _zip_tree(stage, output)
     return output
 
@@ -62,6 +63,7 @@ def build_maya() -> Path:
             shutil.copy2(ROOT / "Maya" / name, scripts / name)
         _copy_core(scripts)
         shutil.copy2(ROOT / "README.md", stage / "JAMTATools" / "README.md")
+        shutil.copytree(ROOT / "docs", stage / "JAMTATools" / "docs")
         _zip_tree(stage, output)
     return output
 
@@ -97,7 +99,11 @@ def build_source() -> Path:
                 continue
             relative = path.relative_to(ROOT)
             parts = set(relative.parts)
-            if "dist" in parts or "__pycache__" in parts or ".git" in parts:
+            if relative.parts[0] not in {"Blender", "Common", "Maya", "Unity", "Unreal",
+                                            "docs", "examples", "scripts", "tests", ".github",
+                                            "README.md", "build_release.py", ".gitignore", ".gitattributes"}:
+                continue
+            if parts & {"dist", "__pycache__", ".git", ".pytest_cache", ".mypy_cache", "artifacts"}:
                 continue
             if path.suffix in {".pyc", ".zip"}:
                 continue
