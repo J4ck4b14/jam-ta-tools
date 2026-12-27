@@ -1,1 +1,1 @@
-+ JAMTATools 2.4.0 ./JAMTATools
++ JAMTATools 2.5.0 ./JAMTATools

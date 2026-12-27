@@ -2,8 +2,19 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, field, asdict, is_dataclass
 from typing import Any, Dict, Iterable, List, Optional
+
+def json_data(value):
+    """Convert nested report data (including issues in analysis metadata) to JSON values."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return json_data(asdict(value))
+    if isinstance(value, dict):
+        return {key: json_data(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_data(item) for item in value]
+    return value
+
 
 SEVERITY_ORDER = {
     "INFO": 0,
@@ -111,7 +122,7 @@ class AssetReport:
             "profile_id": self.profile_id,
             "status": self.status,
             "summary": self.summary(),
-            "metrics": self.metrics,
+            "metrics": json_data(self.metrics),
             "issues": [issue.to_dict() for issue in self.sorted_issues()],
-            "metadata": self.metadata,
+            "metadata": json_data(self.metadata),
         }

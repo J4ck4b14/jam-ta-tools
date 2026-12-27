@@ -2,188 +2,101 @@
 
 [![Core Tests and Packaging](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml)
 
-**Development builds:** Download the validated packages from the latest successful [CI run](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml) (sign in to GitHub to download artifacts). CI runs the host-independent Python tests, builds the five distribution ZIPs and checks archive integrity; it does not run the DCC applications or game engines themselves.
+Technical-art tools for the repetitive work between modelling an asset and handing it off to a game project: find problems, fix straightforward cases, check export targets and review the exported files.
 
-JAM TA Tools is a technical-art toolkit for game-asset validation, authoring and export across **Maya** and **Blender**, with verification bridges for **Unity** and **Unreal Engine**.
+**Development version 2.5.0.** The current evidence is strongest for the shared Python core and Blender. Maya, Unity and Unreal integrations remain available for evaluation, but their host-level compatibility has not been established by the automated tests. See [the evidence matrix](docs/TESTING.md) before relying on any workflow.
 
-The DCC tools share a host-independent Python core for profiles, reporting, mesh and UV analysis, Asset Sets, export planning and `.jammeta.json` sidecars. Maya and Blender handle scene-specific work with their native APIs, while the engine bridges compare the exported expectations with the asset that was actually imported.
+## What to use it for
 
-Built and maintained by **Juan Abia Merino**.
+| Task | Workflow |
+|---|---|
+| Find problems before export | Asset Doctor: inspect selected meshes or the active Blender scene, select reported components, review the profile's severity rules. |
+| Review an entire asset library | Batch audit: scan folders of saved scenes, collect JSON/JUnit reports and a prioritised CSV of findings, without saving changes to the scenes. |
+| Clean up a simple static asset | Apply eligible positive scales; shared meshes, hierarchies, modifiers, animation and other unsupported cases are excluded from Blender's automatic fix. |
+| Hand off several assets | Preview target names and conflicts, export the selection or one file per mesh, and optionally write companion metadata. |
+| Investigate resource use | Inspect triangle counts, estimated render-vertex splits, texel density, texture inventory and reference buffer costs. Estimates are not measurements of runtime performance. |
 
-## Repository layout
+The toolkit does not guarantee that an asset is production-ready, compliant with an engine's importer or optimal for a target platform. Profiles are starting points, not studio standards.
 
-```text
-jam-ta-tools/
-├── Blender/                 # Blender add-on and headless validator
-├── Common/jam_ta_core/      # Shared host-independent Python core
-├── Maya/                    # Maya tools, module file and headless validator
-├── Unity/com.jam.ta-tools/  # Unity 6 editor package
-├── Unreal/JAMTATools/       # Unreal editor validation plugin
-├── docs/                    # Architecture notes
-├── examples/                # Example project profiles and custom rules
-├── tests/                   # Shared-core tests
-└── build_release.py         # Builds installable packages into dist/
-```
+## Quick start: Blender
 
-## Main features
-
-- Asset Doctor validation profiles with configurable severities and project rules.
-- Mesh checks for topology, transforms, LOD structure and common export problems.
-- Render-vertex split analysis for UV seams, normals and material boundaries.
-- UV layout, overlap, padding, lightmap and texel-density analysis.
-- Material and texture inventory checks, including UDIM and source-reference metadata.
-- Poly budgets and reference mesh-buffer cost estimates.
-- Asset Sets for render meshes, LODs, collision, sockets, skeletons and helpers.
-- Modular-kit grid and bounds validation.
-- Validated FBX/USD export planning with `.jammeta.json` sidecars.
-- Batch export with scene-state restoration.
-- Pivot/origin tools, renaming utilities and rigging helpers.
-- JSON and JUnit report output for command-line or CI validation.
-- Unity and Unreal verification of DCC-side expectations after import.
-
-## Installation
-
-Download the package for your application from a successful CI run, or build it locally using the instructions below. The repository itself is the development source tree.
-
-### Maya
-
-Download `JAM_TA_Tools_Maya_<version>.zip` and extract its contents into:
-
-```text
-C:\Users\<username>\Documents\maya\modules\
-```
-
-The resulting layout should be:
-
-```text
-Documents/maya/modules/
-├── JAMTATools.mod
-└── JAMTATools/
-    ├── README.md
-    └── scripts/
-        ├── ta_tools.py
-        ├── jam_ta_qt.py
-        ├── jam_validate_maya.py
-        └── jam_ta_core/
-```
-
-`JAMTATools.mod` must sit directly inside the `modules` folder. Restart Maya after installation.
-
-Open **Windows > General Editors > Script Editor**, switch to the Python tab, and run:
-
-```python
-import ta_tools
-ta_tools.show()
-```
-
-Maya 2025+ can also open the PySide6 Asset Doctor dashboard directly:
-
-```python
-import jam_ta_qt
-jam_ta_qt.show_dashboard()
-```
-
-A shelf button can use the same `ta_tools.show()` call for one-click access.
-
-### Blender
-
-Download `JAM_TA_Tools_Blender_<version>.zip`.
-
-In Blender 4.2+:
-
-1. Open **Edit > Preferences > Add-ons**.
-2. Choose **Install from Disk**.
-3. Select the downloaded ZIP.
-4. Enable **JAM TA Tools** if Blender does not enable it automatically.
-5. Open the 3D Viewport sidebar with **N** and select the **TA Tools** tab.
-
-The release package includes the shared `jam_ta_core` package, so the ZIP should be installed as a complete add-on rather than copying `ta_tools.py` by itself.
-
-### Unity 6
-
-Download `JAM_TA_Tools_Unity_<version>.zip` and extract it. The package is contained in:
-
-```text
-com.jam.ta-tools/
-```
-
-In Unity, open **Window > Package Manager**, use the **+** menu, choose **Add package from disk...**, and select:
-
-```text
-com.jam.ta-tools/package.json
-```
-
-The bridge reads `.jammeta.json` files placed next to imported model source files. Use **Tools > JAM TA Tools > Validate Selected Model** to run validation manually on selected models.
-
-### Unreal Engine
-
-Download `JAM_TA_Tools_Unreal_<version>.zip` and extract the `JAMTATools` folder into the project's plugin directory:
-
-```text
-<Project>/Plugins/JAMTATools/
-```
-
-Restart Unreal Engine and allow the editor to build the plugin if required. The plugin uses Unreal's Data Validation framework to compare imported Static Mesh and Skeletal Mesh data with sibling `.jammeta.json` sidecars.
-
-## Building releases from source
-
-Clone the repository and run:
+Build the distribution from source with Python 3.10+:
 
 ```bash
 python build_release.py
 ```
 
-The script creates `dist/` and builds:
+Install `dist/JAM_TA_Tools_Blender_2.5.0.zip` via **Edit → Preferences → Add-ons → Install from Disk** (Blender 4.2+ extension format; automated host checks target Blender 4.3.2). Enable JAM TA Tools, open the 3D Viewport sidebar with **N**, and open the **TA Tools** tab.
 
-```text
-JAM_TA_Tools_Blender_<version>.zip
-JAM_TA_Tools_Maya_<version>.zip
-JAM_TA_Tools_Unity_<version>.zip
-JAM_TA_Tools_Unreal_<version>.zip
-JAM_TA_Tools_V<version>_Source.zip
-```
+1. In Object Mode, select a mesh or choose **Scene** in **Asset Doctor**.
+2. Select a validation profile. Inspect errors first; information and warnings may be intentional.
+3. For eligible simple meshes, use **Fix selected safe issues**. Recheck the result before continuing. Component-selection tools are available for inspection.
+4. Save the JSON report if you need to share the findings.
+5. In **Easy Export**, set your folder, format and batch options. Preview before exporting. Keep overwrite disabled unless you intend to replace existing output.
 
-`dist/` contains release artifacts and does not need to be committed to the source repository.
+FBX, OBJ and GLB have roundtrip cases in the Blender test bank. USD depends on the Blender build and is not guaranteed. Files generated by third-party exporters may have additional dependencies; use a dedicated export folder.
 
-## Validation and sidecars
+## Batch audit: find what needs attention before opening each scene
 
-Maya and Blender produce the same core report model. Exported assets can include a sibling `.jammeta.json` file containing validation status, mesh metrics, UV and texel-density data, material/texture information, Asset Set structure and export metadata.
-
-The sidecar intentionally stores portable asset information rather than host objects or absolute private texture paths. Unity and Unreal use it as a comparison contract: DCC validation errors can be surfaced in-engine, while representation differences such as imported vertex counts remain visible without silently changing importer settings.
-
-## Project profiles and custom rules
-
-Built-in profiles provide general validation defaults. Project-specific policy can be supplied with JSON profiles, while Python rule modules can register checks that belong to a particular production rather than the base toolkit.
-
-Examples are available in:
-
-```text
-examples/project_profiles.example.json
-examples/project_rules.example.py
-```
-
-## Command-line validation
-
-The Maya and Blender packages include headless validation entry points:
-
-```text
-Maya/jam_validate_maya.py
-Blender/jam_validate_blend.py
-```
-
-They support project profiles, custom rule modules, JSON reports, JUnit output and warning-as-error gates so the same validation rules can be used in local tools and CI.
-
-## Development
-
-Shared-core tests can be run from the repository root with:
+From the repository or extracted source ZIP, run:
 
 ```bash
-python -m unittest discover -s tests
+python scripts/audit_assets.py "/path/to/assets" --output audit-01 --profile GENERIC_GAME
 ```
 
-For the design and data-flow breakdown, see [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+On Windows, if Blender is not on PATH:
 
-## Author
+```powershell
+python scripts/audit_assets.py "D:\Game\Props" --output audit-01 --blender "C:\Program Files\Blender Foundation\Blender 4.3\blender.exe"
+```
 
-**Juan Abia Merino** — Technical Artist  
-[ArtStation](https://juanabiamerino.artstation.com) · [GitHub](https://github.com/J4ck4b14) · [LinkedIn](https://linkedin.com/in/juan-abia-merino)
+Give the audit a new output directory. Multiple files and folders are supported, including recursive directories. Each scene is opened in its own background process. For Blender, automatic script execution is disabled. Use only trusted scenes and trusted optional custom rule modules; not a sandbox.
+
+Open `issues.csv` in a spreadsheet, sorted with errors first. `summary.json` contains an entry for each scene, including empty scenes, runtime failures and duration. Each scene gets its own report, JUnit XML and host log where available. Source files are not saved by the batch runner.
+
+For stricter pipelines add `--warnings-as-errors` and use the exit code: **0** pass, **1** validation failure or empty scene, **2** execution/configuration failure. A failed scene does not stop the rest. The Maya command path supports `--mayapy`, but has not been exercised in Maya in this test environment.
+
+See [usage and recipes](docs/WORKFLOWS.md) for individual headless commands, configuration, and troubleshooting.
+
+## Installation for other hosts
+
+These integrations are provided as development previews. Source builds are not proof that the host package loads or that its APIs are compatible. Test them in a disposable project first.
+
+- **Maya:** extract `JAM_TA_Tools_Maya_2.5.0.zip` into your Maya modules directory. Restart; in the Python Script Editor run `import ta_tools; ta_tools.show()`. See [Maya setup](docs/WORKFLOWS.md#maya).
+- **Unity:** extract the Unity ZIP. In Package Manager, add the package from disk using `com.jam.ta-tools/package.json`. See [Unity bridge](Unity/com.jam.ta-tools/Documentation~/index.md).
+- **Unreal:** extract the Unreal ZIP into `<Project>/Plugins`, build in an appropriate C++ editor project and enable the plugin. See [Unreal bridge](Unreal/JAMTATools/README.md).
+
+Download development packages from [CI artifacts](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml) when a successful run is available, or build locally. The source ZIP is the portable development tree, not an installer.
+
+## Verify the toolkit
+
+```bash
+python -m unittest discover -s tests -v
+python build_release.py
+python scripts/check_packages.py
+blender -b --factory-startup --python-exit-code 5 --python tests/host/blender_suite.py
+python tests/host/check_batch_blender.py
+```
+
+The Python tests exercise independent calculations and workflow contracts. Blender integration tests generate disposable geometry, use native host operations and verify actual output files, not just mock API calls. The batch integration test checks real CLI outcomes, generated reports and unchanged source-file hashes. CI runs the core and packaging checks and has a dedicated Blender host job; it does not run Maya, Unity or Unreal.
+
+- [Test bank and evidence matrix](docs/TESTING.md)
+- [Workflow recipes and limits](docs/WORKFLOWS.md)
+- [Architecture and data contract](docs/ARCHITECTURE.md)
+- [Project profile example](examples/project_profiles.example.json) and [custom rule example](examples/project_rules.example.py)
+- [Changes in the development version](docs/CHANGELOG.md)
+
+## Repository layout
+
+```text
+Blender/                  Blender adapter and UI
+Maya/                     Maya adapter and UI (preview)
+Common/jam_ta_core/       Shared analysis, policy and reports
+Unity/com.jam.ta-tools/   Unity editor bridge (preview)
+Unreal/JAMTATools/        Unreal editor bridge (preview)
+scripts/                  Batch audit and package verification
+tests/                    Core tests and host fixtures
+docs/                     Usage, architecture and evidence
+```
+
+**Juan Abia Merino** · [ArtStation](https://juanabiamerino.artstation.com) · [LinkedIn](https://linkedin.com/in/juan-abia-merino)

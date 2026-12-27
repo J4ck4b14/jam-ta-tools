@@ -1,4 +1,6 @@
-# JAM TA Tools - Unity Bridge 2.4
+# JAM TA Tools - Unity Bridge 2.5
+
+**Development preview:** The bridge is included in source packages but has not been compiled or run in the target engine by the automated test bank. The descriptions below are intended behaviour, not verified compatibility. Test in a disposable project before use.
 
 This editor package reads `.jammeta.json` files exported by JAM TA Tools and compares DCC expectations with Unity's imported model.
 

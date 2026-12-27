@@ -14,39 +14,56 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v7
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
-
-      - name: Python version
-        run: python3 --version
-
-      - name: Run shared-core unit tests
+      - name: Run shared-core and workflow tests
         run: python3 -m unittest discover -s tests -v
-
-      - name: Build distribution packages
-        run: python3 build_release.py
-
-      - name: Verify ZIP archives
+      - name: Build and verify packages
         run: |
-          python3 - <<'PY'
-          from pathlib import Path
-          from zipfile import ZipFile
-
-          archives = sorted(Path('dist').glob('*.zip'))
-          assert len(archives) == 5, f'Expected 5 packages, found {len(archives)}'
-          for archive in archives:
-              with ZipFile(archive) as package:
-                  assert package.namelist(), f'Empty package: {archive}'
-                  assert package.testzip() is None, f'Corrupt package: {archive}'
-              print(f'Validated {archive.name}')
-          PY
-
-      - name: Upload packages
-        uses: actions/upload-artifact@v7
+          python3 build_release.py
+          python3 scripts/check_packages.py
+      - uses: actions/upload-artifact@v7
         with:
           name: jam-ta-tools-packages
           path: dist/*.zip
           if-no-files-found: error
           retention-days: 7
+
+  blender-host:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Download pinned Blender 4.3.2
+        run: |
+          curl -fL --retry 3 https://download.blender.org/release/Blender4.3/blender-4.3.2-linux-x64.tar.xz -o /tmp/blender.tar.xz
+          echo "4da1c956673c0485e63054e563ee69198cc8f80d8157dd7592dffc8a6a5592e6  /tmp/blender.tar.xz" | sha256sum -c -
+          mkdir -p /tmp/jam-blender
+          tar -xf /tmp/blender.tar.xz -C /tmp/jam-blender --strip-components=1
+          echo "/tmp/jam-blender" >> "$GITHUB_PATH"
+      - name: Build and extract Blender distribution
+        run: |
+          python3 build_release.py
+          python3 scripts/check_packages.py
+          mkdir /tmp/jam-package
+          unzip -q dist/JAM_TA_Tools_Blender_*.zip -d /tmp/jam-package
+      - name: Run native packaged Blender checks
+        env:
+          JAM_BLENDER_PACKAGE: /tmp/jam-package
+        run: |
+          mkdir -p test-logs
+          set -o pipefail
+          blender -b --factory-startup --python-exit-code 5 --python tests/host/blender_suite.py 2>&1 | tee test-logs/blender.log
+      - name: Run real batch CLI checks
+        run: |
+          set -o pipefail
+          python3 tests/host/check_batch_blender.py 2>&1 | tee test-logs/batch.log
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: jam-blender-test-logs
+          path: test-logs/
+          if-no-files-found: warn

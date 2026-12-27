@@ -36,10 +36,12 @@ def main() -> int:
         if script_dir not in sys.path:
             sys.path.insert(0, script_dir)
         import ta_tools
-        from jam_ta_core import load_profiles_json, load_rule_module, write_junit_xml, write_report_json
+        from jam_ta_core import PROFILES, load_profiles_json, load_rule_module, write_junit_xml, write_report_json
 
         if args.profiles:
             load_profiles_json(os.path.abspath(args.profiles))
+        if args.profile not in PROFILES:
+            raise ValueError("Unknown validation profile: " + args.profile)
         for rule_file in args.rules:
             load_rule_module(rule_file)
         cmds.file(os.path.abspath(args.scene), open=True, force=True, prompt=False)
@@ -59,7 +61,7 @@ def main() -> int:
         write_report_json(
             os.path.abspath(args.output),
             reports,
-            suite_version="2.4.0",
+            suite_version="2.5.0",
             metadata={"host": "Maya", "profile": args.profile, "headless": True},
         )
         if args.junit:
@@ -68,6 +70,9 @@ def main() -> int:
         errors = sum(report.error_count for report in reports)
         warnings = sum(report.warning_count for report in reports)
         print("[JAM TA] validated {0} mesh(es): {1} error(s), {2} warning(s)".format(len(reports), errors, warnings))
+        if not reports:
+            print("[JAM TA] No mesh assets validated")
+            return 4
         if errors:
             return 2
         if warnings and args.warnings_as_errors:

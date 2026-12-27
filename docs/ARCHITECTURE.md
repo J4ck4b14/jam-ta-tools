@@ -1,5 +1,7 @@
 # JAM TA Tools architecture
 
+This describes intended module responsibilities and current implementation, not a compatibility guarantee. See [testing](TESTING.md) for verified paths and [workflow limits](WORKFLOWS.md).
+
 The design rule is simple: **hosts measure; the shared core interprets; UIs present; engines verify**.
 
 ## Layers
@@ -7,7 +9,7 @@ The design rule is simple: **hosts measure; the shared core interprets; UIs pres
 1. **Host adapters** (`Blender/ta_tools.py`, `Maya/ta_tools.py`) collect scene/mesh/material facts with native APIs.
 2. **Shared core** (`Common/jam_ta_core`) owns profiles, reports, custom-rule registration, render-split analysis, UV-layout analysis, texel statistics, cost models, modular-grid math, Asset Sets, export planning and serialisation.
 3. **UI/actions** translate stable issue/component identifiers back into host selections and conservative fixes.
-4. **Export contract** (`.jammeta.json`) describes what left the DCC without storing host objects or private absolute texture paths.
+4. **Export contract** (`.jammeta.json`) describes what left the DCC with portable metrics and source basenames (full reports may contain local paths).
 5. **Engine verification** measures what Unity/Unreal actually imported instead of presenting DCC estimates as engine truth.
 6. **Automation** calls the same report path headlessly and serialises JSON/JUnit for CI.
 
@@ -39,7 +41,7 @@ Each stage owns the vertices it adds, making the estimate explainable. Blender/M
 - finds minimum inter-island padding;
 - supplies island membership for per-island texel-density aggregation.
 
-The utilisation number is explicitly a packing estimate, especially for three-way overlap. The overlap components are the authoritative diagnostic.
+The utilisation number is explicitly a packing estimate, especially for three-way overlap. Overlap components identify detected inter-island overlaps; self-overlap within one island is outside this calculation.
 
 Lightmap validation is profile-controlled. Unity/Unreal profiles audit channel 1 when it exists and report missing channels informationally by default; strict/project profiles can promote those findings.
 
@@ -103,7 +105,7 @@ Consumers are expected to ignore unknown fields so the schema can grow additivel
 
 An `AssetPostprocessor` reads sibling sidecars and compares actual imported mesh counts and buffer size. A manual menu command re-runs validation. Texture source basenames are compared against imported model dependencies as an observational signal only.
 
-### Unreal 5.8
+### Unreal (editor bridge preview)
 
 The editor-only plugin derives from `UEditorValidatorBase`. It resolves the Static Mesh source file through import data, loads a sibling sidecar and compares LOD0 render vertices/triangles/sections/UVs. DCC blocking errors fail Data Validation; representation mismatches warn.
 
@@ -113,4 +115,4 @@ The detailed tools are hosted in a `workspaceControl` so the panel can dock and 
 
 ## Automation
 
-`jam_validate_blend.py` and `jam_validate_maya.py` support profile JSON, custom Python rule modules, JSON output, JUnit output and warning-as-error gates. CI therefore runs the same validators artists see interactively.
+`jam_validate_blend.py` and `jam_validate_maya.py` support profile JSON, custom Python rule modules, JSON output, JUnit output and warning-as-error gates. The batch runner starts each scene in its own process, gathers JSON/JUnit reports and logs, and outputs a CSV issue worklist. CI runs the Blender adapter against generated fixtures; Maya is not run by CI. The Unity/Unreal bridges are not compiled or run by this test bank.

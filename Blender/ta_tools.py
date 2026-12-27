@@ -2,7 +2,7 @@ bl_info = {
     "name": "JAM TA Tools",
     "blender": (4, 2, 0),
     "category": "Object",
-    "version": (2, 4, 0),
+    "version": (2, 5, 0),
     "author": "Juan Abia Merino",
     "description": (
         "Game-art asset pipeline toolkit with Asset Doctor profiles, render-split "
@@ -63,6 +63,7 @@ from jam_ta_core import (
     make_attachment_name,
     build_export_plan,
     format_export_plan,
+    check_batch_plans,
     analyze_uv_layout,
     summarize_island_texel_density,
 )
@@ -74,6 +75,7 @@ from bpy.app.handlers import persistent
 
 
 TA_LAST_REPORTS = []
+TA_LAST_SCOPE = "SELECTION"
 TA_LAST_ASSET_SET = None
 TA_TD_HEATMAP_NAME = "JAM_TD_HEATMAP"
 
@@ -1712,6 +1714,11 @@ def ta_can_apply_scale_safely(obj):
         return False
     if getattr(obj.data, "shape_keys", None) is not None:
         return False
+    # Applying scale to shared data, constrained/animated objects, hierarchies,
+    # or objects with modifiers can alter other assets or evaluated geometry.
+    if (obj.data.users != 1 or obj.parent or obj.children or obj.constraints
+            or obj.modifiers or obj.animation_data or obj.data.animation_data):
+        return False
     if obj.parent and obj.parent.type == "ARMATURE":
         return False
     if any(mod.type == "ARMATURE" for mod in obj.modifiers):
@@ -2295,8 +2302,21 @@ def ta_asset_doctor_analyze_object(context, obj):
     return report
 
 
+def ta_analyze_scene(context):
+    """Analyze meshes in the active scene without selecting or editing them."""
+    global TA_LAST_REPORTS, TA_LAST_SCOPE
+    TA_LAST_SCOPE = "SCENE"
+    TA_LAST_REPORTS = sorted(
+        (ta_asset_doctor_analyze_object(context, obj)
+         for obj in context.scene.objects if obj.type == "MESH"),
+        key=lambda report: (-report.error_count, -report.warning_count, report.object_name),
+    )
+    return TA_LAST_REPORTS
+
+
 def ta_analyze_selection(context):
-    global TA_LAST_REPORTS
+    global TA_LAST_REPORTS, TA_LAST_SCOPE
+    TA_LAST_SCOPE = "SELECTION"
     TA_LAST_REPORTS = [
         ta_asset_doctor_analyze_object(context, obj)
         for obj in get_selected_meshes(context)
@@ -2331,8 +2351,8 @@ def ta_apply_safe_issue_fix(context, report, issue):
             bpy.ops.object.select_all(action="DESELECT")
             obj.select_set(True)
             context.view_layer.objects.active = obj
-            bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-            return True
+            result = bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+            return "FINISHED" in result
         finally:
             try:
                 bpy.ops.object.select_all(action="DESELECT")
@@ -2876,7 +2896,7 @@ class TA_OT_asset_set_export(bpy.types.Operator):
             [obj.name for obj in export_members], scene.ee_write_sidecar,
         )
         filepath = plan["filepath"]
-        if plan.get("has_conflict") and not scene.ee_overwrite_existing:
+        if check_batch_plans([plan], scene.ee_overwrite_existing):
             self.report({"ERROR"}, "Export or sidecar target exists. Enable Overwrite Existing or change the target.")
             return {"CANCELLED"}
 
@@ -2899,7 +2919,7 @@ class TA_OT_asset_set_export(bpy.types.Operator):
                     reports,
                     source_host="Blender",
                     profile_id=scene.ta_profile_id,
-                    suite_version="2.4.0",
+                    suite_version="2.5.0",
                     metadata={"export_mode": "asset_set"},
                     asset_set=ta_asset_set_sidecar_data(analysis),
                     export_profile_id=scene.ta_export_profile,
@@ -2922,12 +2942,16 @@ class TA_OT_asset_doctor_analyze(bpy.types.Operator):
     bl_description = "Build a profile-aware production report for selected mesh assets"
     bl_options = {"REGISTER"}
 
+    scope: bpy.props.EnumProperty(items=[
+        ("SELECTION", "Selected meshes", ""), ("SCENE", "Active scene", "")],
+        default="SELECTION")
+
     @classmethod
     def poll(cls, context):
-        return any(obj.type == "MESH" for obj in context.selected_objects)
+        return context.mode == "OBJECT" and any(obj.type == "MESH" for obj in context.scene.objects)
 
     def execute(self, context):
-        reports = ta_analyze_selection(context)
+        reports = ta_analyze_scene(context) if self.scope == "SCENE" else ta_analyze_selection(context)
         context.scene.ta_asset_doctor_summary = ta_asset_doctor_summary(reports)
         self.report({"INFO"}, context.scene.ta_asset_doctor_summary)
         return {"FINISHED"}
@@ -3026,7 +3050,7 @@ class TA_OT_asset_doctor_export_report(bpy.types.Operator):
     bl_options = {"REGISTER"}
 
     def execute(self, context):
-        reports = TA_LAST_REPORTS or ta_analyze_selection(context)
+        reports = ta_analyze_scene(context) if TA_LAST_SCOPE == "SCENE" else ta_analyze_selection(context)
         if not reports:
             self.report({"WARNING"}, "No mesh assets to report")
             return {"CANCELLED"}
@@ -3041,8 +3065,8 @@ class TA_OT_asset_doctor_export_report(bpy.types.Operator):
         write_report_json(
             path,
             reports,
-            suite_version="2.4.0",
-            metadata={"host": "Blender", "profile": context.scene.ta_profile_id},
+            suite_version="2.5.0",
+            metadata={"host": "Blender", "profile": context.scene.ta_profile_id, "scope": TA_LAST_SCOPE},
         )
         self.report({"INFO"}, "Report written to {0}".format(path))
         return {"FINISHED"}
@@ -3074,8 +3098,9 @@ class TA_PT_asset_doctor(bpy.types.Panel):
         project_box.operator("ta.load_project_rules", icon="SCRIPT")
 
         row = layout.row(align=True)
-        row.operator("ta.asset_doctor_analyze", icon="VIEWZOOM")
-        row.operator("ta.asset_doctor_fix_safe", icon="TOOL_SETTINGS")
+        row.operator("ta.asset_doctor_analyze", text="Selection", icon="VIEWZOOM").scope = "SELECTION"
+        row.operator("ta.asset_doctor_analyze", text="Scene", icon="SCENE_DATA").scope = "SCENE"
+        layout.operator("ta.asset_doctor_fix_safe", text="Fix selected safe issues", icon="TOOL_SETTINGS")
 
         if scene.ta_asset_doctor_summary:
             layout.label(text=scene.ta_asset_doctor_summary, icon="CHECKMARK")
@@ -3094,6 +3119,8 @@ class TA_PT_asset_doctor(bpy.types.Panel):
         op = row.operator("ta.asset_doctor_select_split_cause", text="Materials")
         op.cause = "MATERIAL"
 
+        if len(TA_LAST_REPORTS) > 8:
+            layout.label(text="Showing first 8 assets; JSON includes all results.")
         for report_index, report in enumerate(TA_LAST_REPORTS[:8]):
             box = layout.box()
             icon = "CANCEL" if report.status == "ERROR" else ("ERROR" if report.status == "WARNING" else "CHECKMARK")
@@ -3403,6 +3430,15 @@ class TA_OT_rename_selected(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def ta_operator_available(operator):
+    """Blender's operator proxy can exist even when the operator is not registered."""
+    try:
+        operator.get_rna_type()
+    except (AttributeError, RuntimeError, KeyError):
+        return False
+    return True
+
+
 def ta_export_selected_file(filepath, export_profile_id=None):
     """Export the current Blender selection using the preset's real format."""
     profile_id = export_profile_id or getattr(bpy.context.scene, "ta_export_profile", "GENERIC_FBX")
@@ -3423,7 +3459,7 @@ def ta_export_selected_file(filepath, export_profile_id=None):
                 object_types.add("EMPTY")
             if profile.get("include_armatures", True):
                 object_types.add("ARMATURE")
-            bpy.ops.export_scene.fbx(
+            result = bpy.ops.export_scene.fbx(
                 filepath=filepath,
                 use_selection=True,
                 apply_unit_scale=True,
@@ -3436,35 +3472,37 @@ def ta_export_selected_file(filepath, export_profile_id=None):
                 embed_textures=bool(profile.get("embed_textures", False)),
             )
         elif file_format == "OBJ":
-            if not hasattr(bpy.ops.wm, "obj_export"):
+            if not ta_operator_available(bpy.ops.wm.obj_export):
                 raise RuntimeError("This Blender build does not expose the OBJ exporter")
-            bpy.ops.wm.obj_export(
+            result = bpy.ops.wm.obj_export(
                 filepath=filepath,
                 export_selected_objects=True,
                 apply_modifiers=True,
                 export_materials=True,
             )
         elif file_format in {"GLB", "GLTF"}:
-            if not hasattr(bpy.ops.export_scene, "gltf"):
+            if not ta_operator_available(bpy.ops.export_scene.gltf):
                 raise RuntimeError("glTF exporter is unavailable in this Blender build")
-            bpy.ops.export_scene.gltf(
+            result = bpy.ops.export_scene.gltf(
                 filepath=filepath,
                 use_selection=True,
                 export_format="GLB" if file_format == "GLB" else "GLTF_SEPARATE",
                 export_animations=bool(profile.get("include_animation", False)),
             )
         elif file_format == "USD":
-            if not hasattr(bpy.ops.wm, "usd_export"):
+            if not ta_operator_available(bpy.ops.wm.usd_export):
                 raise RuntimeError("USD exporter is unavailable in this Blender build")
             # Keep this conservative. USD exposes many options and mapping them
             # all map cleanly to FBX presets would be worse than exposing fewer.
-            bpy.ops.wm.usd_export(
+            result = bpy.ops.wm.usd_export(
                 filepath=filepath,
                 selected_objects_only=True,
                 export_animation=bool(profile.get("include_animation", False)),
             )
         else:
             raise RuntimeError("Unsupported export format: {0}".format(file_format))
+        if "FINISHED" not in result or not os.path.isfile(filepath) or not os.path.getsize(filepath):
+            raise RuntimeError("Exporter did not create a non-empty file: " + filepath)
     finally:
         for obj in heatmapped:
             ta_apply_td_heatmap(bpy.context, obj)
@@ -3483,6 +3521,23 @@ class TA_OT_preview_export(bpy.types.Operator):
     def execute(self, context):
         scene = context.scene
         export_path = bpy.path.abspath(scene.ee_export_path)
+        if self.mode == "SELECTION" and scene.ee_batch_export:
+            try:
+                plans = [build_export_plan(export_path, get_object_export_name(context, obj),
+                                           scene.ta_export_profile, [obj.name], scene.ee_write_sidecar)
+                         for obj in get_selected_meshes(context)]
+                conflicts = check_batch_plans(plans, scene.ee_overwrite_existing)
+            except ValueError as exc:
+                self.report({"ERROR"}, str(exc))
+                return {"CANCELLED"}
+            if not plans:
+                self.report({"WARNING"}, "No selected meshes")
+                return {"CANCELLED"}
+            scene.ta_export_preview = "{0} files; {1} conflict(s) | {2}".format(
+                len(plans), len(conflicts), "; ".join(conflicts[:3]) if conflicts
+                else "; ".join(plan["filename"] for plan in plans[:3]))
+            self.report({"WARNING"} if conflicts else {"INFO"}, scene.ta_export_preview)
+            return {"FINISHED"}
         if self.mode == "ASSET_SET":
             root = scene.ta_asset_set_root.strip() or ta_asset_set_for_active(context)
             if not root:
@@ -3496,7 +3551,7 @@ class TA_OT_preview_export(bpy.types.Operator):
             if active is None:
                 self.report({"WARNING"}, "No active object")
                 return {"CANCELLED"}
-            base_name = get_object_export_name(context, active) if scene.ee_auto_poly_prefix else active.name
+            base_name = get_export_name_with_prefix(context, active.name)[0] if scene.ee_auto_poly_prefix else active.name
             member_names = [obj.name for obj in context.selected_objects]
 
         plan = build_export_plan(
@@ -3507,7 +3562,7 @@ class TA_OT_preview_export(bpy.types.Operator):
             write_sidecar=scene.ee_write_sidecar,
         )
         scene.ta_export_preview = format_export_plan(plan)
-        if plan.get("has_conflict") and not scene.ee_overwrite_existing:
+        if check_batch_plans([plan], scene.ee_overwrite_existing):
             self.report({"WARNING"}, "Target already exists; enable Overwrite Existing to replace it")
         else:
             self.report({"INFO"}, scene.ta_export_preview)
@@ -3542,11 +3597,13 @@ class TA_OT_export_selected(bpy.types.Operator):
             self.report({"WARNING"}, "No mesh objects selected")
             return {"CANCELLED"}
 
-        if scene.ee_validate_export:
+        reports = None
+        if scene.ee_validate_export or scene.ee_write_sidecar:
             reports = [
                 ta_asset_doctor_analyze_object(context, obj)
                 for obj in selected_meshes
             ]
+        if scene.ee_validate_export:
             blocking = []
             warnings = []
 
@@ -3580,12 +3637,15 @@ class TA_OT_export_selected(bpy.types.Operator):
                     "Asset Doctor found export warnings; exporting anyway",
                 )
 
-        if scene.ee_batch_export:
-            return self.execute_batch(context, export_path, selected_meshes)
+        try:
+            if scene.ee_batch_export:
+                return self.execute_batch(context, export_path, selected_meshes, reports)
+            return self.execute_single(context, export_path, reports)
+        except (ValueError, RuntimeError, OSError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
 
-        return self.execute_single(context, export_path)
-
-    def execute_single(self, context, export_path):
+    def execute_single(self, context, export_path, reports):
         scene = context.scene
 
         if not context.active_object:
@@ -3610,22 +3670,18 @@ class TA_OT_export_selected(bpy.types.Operator):
         )
         extension = plan["extension"]
         filepath = plan["filepath"]
-        if plan.get("has_conflict") and not scene.ee_overwrite_existing:
+        if check_batch_plans([plan], scene.ee_overwrite_existing):
             self.report({"ERROR"}, "Export or sidecar target exists. Enable Overwrite Existing or change the name/path.")
             return {"CANCELLED"}
         self.export_selection(filepath)
 
         if scene.ee_write_sidecar:
-            reports = [
-                ta_asset_doctor_analyze_object(context, obj)
-                for obj in get_selected_meshes(context)
-            ]
             write_export_sidecar(
                 filepath,
                 reports,
                 source_host="Blender",
                 profile_id=scene.ta_profile_id,
-                suite_version="2.4.0",
+                suite_version="2.5.0",
                 export_profile_id=scene.ta_export_profile,
             )
 
@@ -3640,7 +3696,7 @@ class TA_OT_export_selected(bpy.types.Operator):
 
         return {"FINISHED"}
 
-    def execute_batch(self, context, export_path, selected_meshes):
+    def execute_batch(self, context, export_path, selected_meshes, reports):
         """
         Exports one file per object, optionally moving each object to the
         world origin for the export and restoring it afterwards (the
@@ -3648,23 +3704,26 @@ class TA_OT_export_selected(bpy.types.Operator):
         """
         scene = context.scene
 
-        if not scene.ee_overwrite_existing:
-            conflicts = []
-            for obj in selected_meshes:
-                plan = build_export_plan(
+        try:
+            plans = {
+                obj.name: build_export_plan(
                     export_path, get_object_export_name(context, obj), scene.ta_export_profile,
                     [obj.name], scene.ee_write_sidecar,
-                )
-                if plan.get("has_conflict"):
-                    conflicts.append(plan["filepath"])
-            if conflicts:
-                self.report({"ERROR"}, "Batch export blocked: {0} export/sidecar target(s) already exist".format(len(conflicts)))
-                return {"CANCELLED"}
+                ) for obj in selected_meshes
+            }
+            conflicts = check_batch_plans(plans.values(), scene.ee_overwrite_existing)
+        except ValueError as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        if conflicts:
+            self.report({"ERROR"}, "Batch export blocked: " + "; ".join(conflicts[:3]))
+            return {"CANCELLED"}
 
         original_active = context.view_layer.objects.active
         original_selection = list(context.selected_objects)
 
         exported = 0
+        reports_by_name = {r.object_name: r for r in (reports or [])}
 
         try:
             for obj in selected_meshes:
@@ -3674,14 +3733,8 @@ class TA_OT_export_selected(bpy.types.Operator):
                 obj.select_set(True)
                 context.view_layer.objects.active = obj
 
-                export_name = get_object_export_name(context, obj)
-                extension = export_extension(scene.ta_export_profile)
-                filepath = os.path.join(export_path, export_name + extension)
-                asset_report = (
-                    ta_asset_doctor_analyze_object(context, obj)
-                    if scene.ee_write_sidecar
-                    else None
-                )
+                filepath = plans[obj.name]["filepath"]
+                asset_report = reports_by_name.get(obj.name) if scene.ee_write_sidecar else None
 
                 if scene.ee_move_to_origin:
                     original_matrix = obj.matrix_world.copy()
@@ -3700,7 +3753,7 @@ class TA_OT_export_selected(bpy.types.Operator):
                         [asset_report],
                         source_host="Blender",
                         profile_id=scene.ta_profile_id,
-                        suite_version="2.4.0",
+                        suite_version="2.5.0",
                         export_profile_id=scene.ta_export_profile,
                     )
 

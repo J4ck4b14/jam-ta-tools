@@ -2,12 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime, timezone
 from typing import Iterable, Dict, Any
 
 from .models import AssetReport
+from .reporting import write_json_atomic
 from .export_profiles import export_format, export_extension
 
 
@@ -16,7 +16,7 @@ def build_export_sidecar(
     reports: Iterable[AssetReport],
     source_host: str,
     profile_id: str,
-    suite_version: str = "2.4.0",
+    suite_version: str = "2.5.0",
     metadata: Dict[str, Any] | None = None,
     asset_set: Dict[str, Any] | None = None,
     export_profile_id: str | None = None,
@@ -65,7 +65,7 @@ def build_export_sidecar(
             "textures": [
                 {
                     "name": str(texture.get("name", "")),
-                    "source_name": os.path.basename(str(texture.get("path", "") or texture.get("name", ""))),
+                    "source_name": os.path.basename(str(texture.get("path", "") or texture.get("name", "")).replace(chr(92), "/")),
                     "semantic": str(texture.get("semantic", "unknown")),
                     "width": int(texture.get("width", 0)),
                     "height": int(texture.get("height", 0)),
@@ -114,7 +114,7 @@ def write_export_sidecar(
     reports: Iterable[AssetReport],
     source_host: str,
     profile_id: str,
-    suite_version: str = "2.4.0",
+    suite_version: str = "2.5.0",
     metadata: Dict[str, Any] | None = None,
     asset_set: Dict[str, Any] | None = None,
     export_profile_id: str | None = None,
@@ -130,6 +130,4 @@ def write_export_sidecar(
         asset_set=asset_set,
         export_profile_id=export_profile_id,
     )
-    with open(path, "w", encoding="utf-8") as handle:
-        json.dump(document, handle, indent=2, sort_keys=False)
-    return path
+    return write_json_atomic(path, document)

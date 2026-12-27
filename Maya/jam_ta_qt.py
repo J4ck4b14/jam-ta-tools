@@ -236,7 +236,7 @@ class JAMTAToolsDashboard(_DashboardBase):
         )
         if not path:
             return
-        write_report_json(path, self.reports, suite_version="2.4.0", metadata={"host": "Maya", "ui": "PySide6"})
+        write_report_json(path, self.reports, suite_version="2.5.0", metadata={"host": "Maya", "ui": "PySide6"})
         self.status.setText("Report written to {0}".format(path))
 
     def load_project_profiles(self) -> None:
