@@ -2,7 +2,7 @@ bl_info = {
     "name": "JAM TA Tools",
     "blender": (4, 2, 0),
     "category": "Object",
-    "version": (2, 5, 0),
+    "version": (3, 0, 0),
     "author": "Juan Abia Merino",
     "description": (
         "Game-art asset pipeline toolkit with Asset Doctor profiles, render-split "
@@ -77,6 +77,7 @@ from bpy.app.handlers import persistent
 TA_LAST_REPORTS = []
 TA_LAST_SCOPE = "SELECTION"
 TA_LAST_ASSET_SET = None
+TA_LAST_REPAIR = None
 TA_TD_HEATMAP_NAME = "JAM_TD_HEATMAP"
 
 
@@ -97,6 +98,13 @@ def ta_invalidate_analysis_cache(scene, depsgraph):
             scene.ee_budget_cached_valid = False
         TA_LAST_REPORTS = []
         TA_LAST_ASSET_SET = None
+
+
+@persistent
+def ta_clear_session_reports(_dummy):
+    global TA_LAST_REPORTS, TA_LAST_REPAIR, TA_LAST_ASSET_SET, TA_LAST_SCOPE
+    TA_LAST_REPORTS, TA_LAST_REPAIR, TA_LAST_ASSET_SET = [], None, None
+    TA_LAST_SCOPE = "SELECTION"
 
 
 def get_extreme_vertex(obj, axis_str):
@@ -1710,7 +1718,7 @@ def ta_can_apply_scale_safely(obj):
     """Conservative gate for the Asset Doctor's automatic scale fix."""
     if obj is None or obj.type != "MESH":
         return False
-    if any(value <= 0.0 for value in obj.scale):
+    if any(not math.isfinite(value) or value <= 1e-8 for value in obj.scale):
         return False
     if getattr(obj.data, "shape_keys", None) is not None:
         return False
@@ -1724,6 +1732,14 @@ def ta_can_apply_scale_safely(obj):
     if any(mod.type == "ARMATURE" for mod in obj.modifiers):
         return False
     if getattr(obj, "library", None) is not None or getattr(obj.data, "library", None) is not None:
+        return False
+    if obj.override_library or obj.data.override_library or not obj.is_editable or not obj.data.is_editable:
+        return False
+    if (any(abs(v - 1.0) > 1e-8 for v in obj.delta_scale)
+            or any(abs(v) > 1e-8 for v in obj.delta_location)
+            or any(abs(v) > 1e-8 for v in obj.delta_rotation_euler)
+            or abs(obj.delta_rotation_quaternion.w - 1.0) > 1e-8
+            or any(abs(obj.delta_rotation_quaternion[i]) > 1e-8 for i in range(1, 4))):
         return False
     return True
 
@@ -2335,41 +2351,140 @@ def ta_asset_doctor_summary(reports):
     )
 
 
-def ta_apply_safe_issue_fix(context, report, issue):
-    obj = bpy.data.objects.get(report.object_name)
-    if obj is None:
+def ta_repair_accessible(context, obj):
+    """Repairs never unhide/unlock a mesh or leave Object Mode."""
+    if context.mode != "OBJECT" or obj is None or obj.type != "MESH":
         return False
+    if context.view_layer.objects.get(obj.name) != obj:
+        return False
+    return bool(obj.visible_get(view_layer=context.view_layer) and not obj.hide_select
+                and ta_can_apply_scale_safely(obj))
 
-    if issue.safe_fix_id == "apply_positive_scale" and ta_can_apply_scale_safely(obj):
-        previous_selected = list(context.selected_objects)
-        previous_active = context.view_layer.objects.active
-        previous_mode = context.mode
 
+def ta_apply_safe_issue_fix(context, report, issue):
+    obj = context.scene.objects.get(report.object_name)
+    if (issue.rule_id != "transform.non_unit_scale"
+            or issue.safe_fix_id != "apply_positive_scale"
+            or not ta_repair_accessible(context, obj)
+            or all(abs(v - 1.0) <= 0.0001 for v in obj.scale)):
+        return False
+    previous_selected = list(context.selected_objects)
+    previous_active = context.view_layer.objects.active
+    try:
+        # Never apply to anything other than the intended object.
+        bpy.ops.object.select_all(action="DESELECT")
+        obj.select_set(True)
+        context.view_layer.objects.active = obj
+        if list(context.selected_objects) != [obj]:
+            return False
+        result = bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
+        return "FINISHED" in result and all(abs(v - 1.0) <= 0.0001 for v in obj.scale)
+    finally:
+        bpy.ops.object.select_all(action="DESELECT")
+        for selected in previous_selected:
+            if context.view_layer.objects.get(selected.name) == selected:
+                selected.select_set(True)
+        context.view_layer.objects.active = previous_active
+
+
+def ta_repair_targets(context, scope, object_name=""):
+    if context.mode != "OBJECT":
+        raise ValueError("Repair preview requires Object Mode")
+    if object_name:
+        obj = context.scene.objects.get(object_name)
+        if obj is None or obj.type != "MESH":
+            raise ValueError("Asset is no longer in this scene")
+        return [obj]
+    if scope == "SCENE":
+        return sorted((obj for obj in context.scene.objects if obj.type == "MESH"), key=lambda obj: obj.name)
+    if scope == "SELECTION":
+        return sorted(get_selected_meshes(context), key=lambda obj: obj.name)
+    raise ValueError("Unknown repair scope")
+
+
+def ta_repair_plan(context, scope="SELECTION", object_name=""):
+    """Read-only plan built from current validation, not a cached issue index."""
+    reports = []
+    eligible, skipped = [], []
+    for obj in ta_repair_targets(context, scope, object_name):
+        result = ta_asset_doctor_analyze_object(context, obj)
+        reports.append(result)
+        for issue in result.issues:
+            if issue.rule_id not in {"transform.non_unit_scale", "transform.negative_scale"}:
+                continue
+            entry = {"object": obj.name, "rule": issue.rule_id,
+                     "scale": [float(x) for x in obj.scale],
+                     "identity": obj.as_pointer(), "mesh_identity": obj.data.as_pointer()}
+            if issue.safe_fix_id == "apply_positive_scale" and ta_repair_accessible(context, obj):
+                eligible.append(entry)
+            else:
+                skipped.append(entry)
+    return {"scope": scope, "object_name": object_name, "scene": context.scene.as_pointer(),
+            "profile": context.scene.ta_profile_id, "targets": [r.object_name for r in reports],
+            "eligible": eligible, "skipped": skipped, "reports": reports}
+
+
+def ta_repair_summary(reports):
+    return {"assets": len(reports), "errors": sum(r.error_count for r in reports),
+            "warnings": sum(r.warning_count for r in reports),
+            "info": sum(r.info_count for r in reports)}
+
+
+def ta_apply_repair_plan(context, plan):
+    """Revalidate all targets before changing any; recheck every attempted fix.
+
+    A batch is an undoable Blender operation, not a filesystem transaction.
+    Only the built-in positive-scale case is eligible; custom rule IDs cannot
+    select an arbitrary editing operation.
+    """
+    fresh = ta_repair_plan(context, plan["scope"], plan["object_name"])
+    keys = ("scope", "object_name", "scene", "profile", "targets", "eligible", "skipped")
+    if any(fresh[key] != plan[key] for key in keys):
+        raise ValueError("Repair preview is stale; generate a new preview")
+    before = fresh["reports"]
+    by_name = {r.object_name: r for r in before}
+    outcomes = []
+    for entry in fresh["eligible"]:
+        name = entry["object"]
         try:
-            if previous_mode != "OBJECT":
-                bpy.ops.object.mode_set(mode="OBJECT")
-            bpy.ops.object.select_all(action="DESELECT")
-            obj.select_set(True)
-            context.view_layer.objects.active = obj
-            result = bpy.ops.object.transform_apply(location=False, rotation=False, scale=True)
-            return "FINISHED" in result
-        finally:
-            try:
-                bpy.ops.object.select_all(action="DESELECT")
-                for selected in previous_selected:
-                    if selected and selected.name in bpy.data.objects:
-                        selected.select_set(True)
-                if previous_active and previous_active.name in bpy.data.objects:
-                    context.view_layer.objects.active = previous_active
-            except Exception:
-                pass
-
-    return False
+            result = by_name[name]
+            issue = next(i for i in result.issues if i.rule_id == entry["rule"]
+                         and i.safe_fix_id == "apply_positive_scale")
+            applied = ta_apply_safe_issue_fix(context, result, issue)
+            outcomes.append({"object": name, "status": "APPLIED" if applied else "REFUSED"})
+        except Exception as exc:
+            outcomes.append({"object": name, "status": "ERROR", "message": str(exc)})
+    after, review_errors = [], []
+    for name in fresh["targets"]:
+        obj = context.scene.objects.get(name)
+        if obj is None:
+            review_errors.append({"object": name, "message": "Asset no longer exists"})
+            continue
+        try:
+            after.append(ta_asset_doctor_analyze_object(context, obj))
+        except Exception as exc:
+            review_errors.append({"object": name, "message": str(exc)})
+    by_after = {r.object_name: r for r in after}
+    for outcome in outcomes:
+        current = by_after.get(outcome["object"])
+        if outcome["status"] == "APPLIED":
+            if current is None or any(i.rule_id == "transform.non_unit_scale" for i in current.issues):
+                outcome["status"] = "NOT_VERIFIED"
+            else:
+                outcome["status"] = "RESOLVED"
+        # Show per-asset issue count changes without claiming unrelated fixes.
+        outcome["before"] = ta_repair_summary([by_name[outcome["object"]]])
+        outcome["after"] = ta_repair_summary([current]) if current else None
+    return {"scope": fresh["scope"], "profile": fresh["profile"], "scene_name": context.scene.name,
+            "before": ta_repair_summary(before), "after": ta_repair_summary(after),
+            "outcomes": outcomes, "review_errors": review_errors,
+            "skipped": [x["object"] for x in fresh["skipped"]]}
 
 
 def ta_select_issue_components(context, report, issue):
-    obj = bpy.data.objects.get(report.object_name)
-    if obj is None:
+    obj = context.scene.objects.get(report.object_name)
+    if (obj is None or context.view_layer.objects.get(obj.name) != obj
+            or not obj.visible_get(view_layer=context.view_layer) or obj.hide_select):
         return False
 
     if context.mode != "OBJECT":
@@ -2919,7 +3034,7 @@ class TA_OT_asset_set_export(bpy.types.Operator):
                     reports,
                     source_host="Blender",
                     profile_id=scene.ta_profile_id,
-                    suite_version="2.5.0",
+                    suite_version="3.0.0",
                     metadata={"export_mode": "asset_set"},
                     asset_set=ta_asset_set_sidecar_data(analysis),
                     export_profile_id=scene.ta_export_profile,
@@ -2959,28 +3074,88 @@ class TA_OT_asset_doctor_analyze(bpy.types.Operator):
 
 class TA_OT_asset_doctor_fix_safe(bpy.types.Operator):
     bl_idname = "ta.asset_doctor_fix_safe"
-    bl_label = "Fix Safe Issues"
-    bl_description = "Apply only fixes explicitly classified as safe for the current asset state"
+    bl_label = "Preview Safe Repairs"
+    bl_description = "Review eligible positive-scale repairs before applying them"
     bl_options = {"REGISTER", "UNDO"}
+
+    scope: bpy.props.EnumProperty(items=[("SELECTION", "Selected meshes", ""),
+                                         ("SCENE", "Active scene", "")], default="SELECTION")
+    object_name: bpy.props.StringProperty(default="", options={"HIDDEN"})
+    _plan = None
 
     @classmethod
     def poll(cls, context):
-        # Transform baking and component selection are intentionally kept out of Edit Mode.
-        return context.mode == "OBJECT" and any(
-            obj.type == "MESH" for obj in context.selected_objects
-        )
+        return context.mode == "OBJECT" and any(obj.type == "MESH" for obj in context.scene.objects)
+
+    def invoke(self, context, event):
+        try:
+            self._plan = ta_repair_plan(context, self.scope, self.object_name)
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        return context.window_manager.invoke_props_dialog(self, width=480)
+
+    def draw(self, context):
+        layout = self.layout
+        plan = self._plan
+        if not plan:
+            return
+        layout.label(text=f"{len(plan['eligible'])} eligible · {len(plan['skipped'])} excluded")
+        layout.label(text="Apply positive scale only; inspect the result in context.")
+        for entry in plan["eligible"][:12]:
+            layout.label(text=f"{entry['object']}: {tuple(round(v, 3) for v in entry['scale'])} → (1, 1, 1)")
+        if len(plan["eligible"]) > 12:
+            layout.label(text=f"+ {len(plan['eligible']) - 12} more eligible assets")
+        for entry in plan["skipped"][:6]:
+            layout.label(text=f"Excluded: {entry['object']}", icon="INFO")
+        if len(plan["skipped"]) > 6:
+            layout.label(text=f"+ {len(plan['skipped']) - 6} more excluded")
+        layout.label(text="One Undo step; no scene is saved.")
 
     def execute(self, context):
-        reports = ta_analyze_selection(context)
-        fixed = 0
-        for report in reports:
-            for issue in report.sorted_issues():
-                if issue.is_safe_fixable and ta_apply_safe_issue_fix(context, report, issue):
-                    fixed += 1
+        global TA_LAST_REPAIR
+        try:
+            plan = self._plan or ta_repair_plan(context, self.scope, self.object_name)
+            TA_LAST_REPAIR = ta_apply_repair_plan(context, plan)
+        except ValueError as exc:
+            self.report({"WARNING"}, str(exc))
+            return {"CANCELLED"}
+        finally:
+            self._plan = None
+        resolved = sum(item["status"] == "RESOLVED" for item in TA_LAST_REPAIR["outcomes"])
+        remaining = len(TA_LAST_REPAIR["outcomes"]) - resolved
+        try:
+            reports = ta_analyze_scene(context) if self.scope == "SCENE" else ta_analyze_selection(context)
+            context.scene.ta_asset_doctor_summary = ta_asset_doctor_summary(reports)
+        except Exception:
+            context.scene.ta_asset_doctor_summary = "Re-audit required: post-repair scan incomplete"
+        self.report({"WARNING"} if remaining or TA_LAST_REPAIR["review_errors"] else {"INFO"},
+                    f"{resolved} verified repair(s), {remaining} unresolved, {len(TA_LAST_REPAIR['skipped'])} excluded")
+        return {"FINISHED"}
 
-        reports = ta_analyze_selection(context)
-        context.scene.ta_asset_doctor_summary = ta_asset_doctor_summary(reports)
-        self.report({"INFO"}, "Applied {0} safe fix(es)".format(fixed))
+
+class TA_OT_asset_doctor_export_repair(bpy.types.Operator):
+    bl_idname = "ta.asset_doctor_export_repair"
+    bl_label = "Export Last Repair Report"
+    bl_description = "Write the historical before/after repair record to a new JSON file"
+
+    @classmethod
+    def poll(cls, context):
+        return TA_LAST_REPAIR is not None
+
+    def execute(self, context):
+        from jam_ta_core.reporting import write_json_atomic
+        path = bpy.path.abspath(context.scene.ta_repair_report_path)
+        if not path.lower().endswith(".json") or os.path.lexists(path):
+            self.report({"WARNING"}, "Choose a new .json filename")
+            return {"CANCELLED"}
+        try:
+            os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+            write_json_atomic(path, {"schema": "jam-ta-tools.repair-report.v1", **TA_LAST_REPAIR})
+        except (OSError, ValueError) as exc:
+            self.report({"ERROR"}, str(exc))
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Repair report written")
         return {"FINISHED"}
 
 
@@ -3000,7 +3175,9 @@ class TA_OT_asset_doctor_select_issue(bpy.types.Operator):
         issues = report.sorted_issues()
         if not (0 <= self.issue_index < len(issues)):
             return {"CANCELLED"}
-        ta_select_issue_components(context, report, issues[self.issue_index])
+        if not ta_select_issue_components(context, report, issues[self.issue_index]):
+            self.report({"WARNING"}, "Object is hidden, excluded or unavailable")
+            return {"CANCELLED"}
         return {"FINISHED"}
 
 
@@ -3065,11 +3242,32 @@ class TA_OT_asset_doctor_export_report(bpy.types.Operator):
         write_report_json(
             path,
             reports,
-            suite_version="2.5.0",
+            suite_version="3.0.0",
             metadata={"host": "Blender", "profile": context.scene.ta_profile_id, "scope": TA_LAST_SCOPE},
         )
         self.report({"INFO"}, "Report written to {0}".format(path))
         return {"FINISHED"}
+
+
+def ta_issue_matches(report, issue, severity, query):
+    if severity == "FIXABLE" and not issue.is_safe_fixable:
+        return False
+    if severity in {"ERROR", "WARNING", "INFO"} and issue.severity != severity:
+        return False
+    needle = query.strip().casefold()
+    return not needle or any(needle in str(value).casefold() for value in
+                             (report.object_name, issue.rule_id, issue.title, issue.category))
+
+
+def ta_filter_worklist(reports, severity="ALL", query=""):
+    """Keep actual report indices, even after filtering/pagination."""
+    result = []
+    for index, report in enumerate(reports):
+        if any(ta_issue_matches(report, issue, severity, query) for issue in report.issues):
+            result.append((index, report))
+        elif severity == "ALL" and not report.issues and query.strip().casefold() in report.object_name.casefold():
+            result.append((index, report))
+    return result
 
 
 class TA_PT_asset_doctor(bpy.types.Panel):
@@ -3100,7 +3298,22 @@ class TA_PT_asset_doctor(bpy.types.Panel):
         row = layout.row(align=True)
         row.operator("ta.asset_doctor_analyze", text="Selection", icon="VIEWZOOM").scope = "SELECTION"
         row.operator("ta.asset_doctor_analyze", text="Scene", icon="SCENE_DATA").scope = "SCENE"
-        layout.operator("ta.asset_doctor_fix_safe", text="Fix selected safe issues", icon="TOOL_SETTINGS")
+        row = layout.row(align=True)
+        row.operator_context = "INVOKE_DEFAULT"
+        row.operator("ta.asset_doctor_fix_safe", text="Repair selection…", icon="TOOL_SETTINGS").scope = "SELECTION"
+        row.operator("ta.asset_doctor_fix_safe", text="Repair scene…").scope = "SCENE"
+        if TA_LAST_REPAIR:
+            repair = TA_LAST_REPAIR
+            box = layout.box()
+            box.label(text=f"Last repair: {repair['scene_name']} (historical)", icon="INFO")
+            for key in ("errors", "warnings", "info"):
+                box.label(text=f"{key.title()}: {repair['before'][key]} → {repair['after'][key]}")
+            resolved = sum(item["status"] == "RESOLVED" for item in repair["outcomes"])
+            box.label(text=f"{resolved} resolved · {len(repair['outcomes']) - resolved} unresolved · {len(repair['skipped'])} excluded")
+            if repair["review_errors"]:
+                box.label(text="Post-repair review incomplete; re-audit.", icon="ERROR")
+            box.prop(scene, "ta_repair_report_path", text="Repair report")
+            box.operator("ta.asset_doctor_export_repair", icon="TEXT")
 
         if scene.ta_asset_doctor_summary:
             layout.label(text=scene.ta_asset_doctor_summary, icon="CHECKMARK")
@@ -3119,9 +3332,15 @@ class TA_PT_asset_doctor(bpy.types.Panel):
         op = row.operator("ta.asset_doctor_select_split_cause", text="Materials")
         op.cause = "MATERIAL"
 
-        if len(TA_LAST_REPORTS) > 8:
-            layout.label(text="Showing first 8 assets; JSON includes all results.")
-        for report_index, report in enumerate(TA_LAST_REPORTS[:8]):
+        layout.prop(scene, "ta_worklist_filter", text="Show")
+        layout.prop(scene, "ta_worklist_search", text="Asset / rule")
+        filtered = ta_filter_worklist(TA_LAST_REPORTS, scene.ta_worklist_filter, scene.ta_worklist_search)
+        max_page = max(1, (len(filtered) + 7) // 8)
+        row = layout.row(align=True)
+        row.prop(scene, "ta_worklist_page", text="Page")
+        row.label(text=f"of {max_page} · {len(filtered)} assets")
+        page = min(scene.ta_worklist_page, max_page)
+        for report_index, report in filtered[(page - 1) * 8:page * 8]:
             box = layout.box()
             icon = "CANCEL" if report.status == "ERROR" else ("ERROR" if report.status == "WARNING" else "CHECKMARK")
             box.label(text="{0} · {1}".format(report.object_name, report.summary()), icon=icon)
@@ -3192,8 +3411,15 @@ class TA_PT_asset_doctor(bpy.types.Panel):
                             stage.get("label", "Split"), added, share
                         ))
 
+            if any(issue.safe_fix_id == "apply_positive_scale" for issue in report.issues):
+                repair_row = box.row()
+                repair_row.operator_context = "INVOKE_DEFAULT"
+                action = repair_row.operator("ta.asset_doctor_fix_safe", text="Preview repair…", icon="TOOL_SETTINGS")
+                action.object_name = report.object_name
             issues = report.sorted_issues()
-            for issue_index, issue in enumerate(issues[:8]):
+            matching = [(index, issue) for index, issue in enumerate(issues)
+                        if ta_issue_matches(report, issue, scene.ta_worklist_filter, scene.ta_worklist_search)]
+            for issue_index, issue in matching[:8]:
                 row = box.row(align=True)
                 row.alert = issue.severity == "ERROR"
                 issue_icon = "CANCEL" if issue.severity == "ERROR" else ("ERROR" if issue.severity == "WARNING" else "INFO")
@@ -3207,8 +3433,8 @@ class TA_PT_asset_doctor(bpy.types.Panel):
                 if issue.is_safe_fixable:
                     row.label(text="Safe fix", icon="CHECKMARK")
 
-            if len(issues) > 8:
-                box.label(text="+ {0} more issue(s) in JSON report".format(len(issues) - 8), icon="INFO")
+            if len(matching) > 8:
+                box.label(text="+ {0} more issue(s) in JSON report".format(len(matching) - 8), icon="INFO")
 
         layout.separator()
         layout.prop(scene, "ta_asset_report_path", text="Report")
@@ -3681,7 +3907,7 @@ class TA_OT_export_selected(bpy.types.Operator):
                 reports,
                 source_host="Blender",
                 profile_id=scene.ta_profile_id,
-                suite_version="2.5.0",
+                suite_version="3.0.0",
                 export_profile_id=scene.ta_export_profile,
             )
 
@@ -3753,7 +3979,7 @@ class TA_OT_export_selected(bpy.types.Operator):
                         [asset_report],
                         source_host="Blender",
                         profile_id=scene.ta_profile_id,
-                        suite_version="2.5.0",
+                        suite_version="3.0.0",
                         export_profile_id=scene.ta_export_profile,
                     )
 
@@ -4923,6 +5149,7 @@ def register():
     bpy.utils.register_class(TA_OT_asset_set_export)
     bpy.utils.register_class(TA_OT_asset_doctor_analyze)
     bpy.utils.register_class(TA_OT_asset_doctor_fix_safe)
+    bpy.utils.register_class(TA_OT_asset_doctor_export_repair)
     bpy.utils.register_class(TA_OT_asset_doctor_select_issue)
     bpy.utils.register_class(TA_OT_asset_doctor_select_split_cause)
     bpy.utils.register_class(TA_OT_asset_doctor_export_report)
@@ -4940,6 +5167,8 @@ def register():
 
     if ta_invalidate_analysis_cache not in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.append(ta_invalidate_analysis_cache)
+    if ta_clear_session_reports not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(ta_clear_session_reports)
 
     bpy.types.Scene.rs_prefix = bpy.props.StringProperty(
         name="Prefix",
@@ -5102,6 +5331,12 @@ def register():
         default="",
     )
 
+    bpy.types.Scene.ta_repair_report_path = bpy.props.StringProperty(subtype="FILE_PATH", default="//jam_repair_report.json")
+    bpy.types.Scene.ta_worklist_filter = bpy.props.EnumProperty(items=[
+        ("ALL", "All", ""), ("ERROR", "Errors", ""), ("WARNING", "Warnings", ""),
+        ("INFO", "Information", ""), ("FIXABLE", "Repair candidates", "")], default="ALL")
+    bpy.types.Scene.ta_worklist_search = bpy.props.StringProperty(default="")
+    bpy.types.Scene.ta_worklist_page = bpy.props.IntProperty(default=1, min=1)
     bpy.types.Scene.ta_asset_doctor_summary = bpy.props.StringProperty(
         name="Asset Doctor Summary",
         default="",
@@ -5421,6 +5656,8 @@ def register():
 def unregister():
     if ta_invalidate_analysis_cache in bpy.app.handlers.depsgraph_update_post:
         bpy.app.handlers.depsgraph_update_post.remove(ta_invalidate_analysis_cache)
+    if ta_clear_session_reports in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(ta_clear_session_reports)
 
     del bpy.types.Scene.ta_muscle_bulge
     del bpy.types.Scene.ta_muscle_max_angle
@@ -5484,6 +5721,10 @@ def unregister():
     del bpy.types.Scene.ta_show_split_details
     del bpy.types.Scene.ta_asset_report_path
     del bpy.types.Scene.ta_enforce_project_budget
+    del bpy.types.Scene.ta_repair_report_path
+    del bpy.types.Scene.ta_worklist_page
+    del bpy.types.Scene.ta_worklist_search
+    del bpy.types.Scene.ta_worklist_filter
     del bpy.types.Scene.ta_asset_doctor_summary
     del bpy.types.Scene.ta_rule_file
     del bpy.types.Scene.ta_profile_file
@@ -5528,6 +5769,7 @@ def unregister():
     bpy.utils.unregister_class(TA_OT_asset_doctor_export_report)
     bpy.utils.unregister_class(TA_OT_asset_doctor_select_split_cause)
     bpy.utils.unregister_class(TA_OT_asset_doctor_select_issue)
+    bpy.utils.unregister_class(TA_OT_asset_doctor_export_repair)
     bpy.utils.unregister_class(TA_OT_asset_doctor_fix_safe)
     bpy.utils.unregister_class(TA_OT_asset_doctor_analyze)
     bpy.utils.unregister_class(TA_OT_asset_set_export)
