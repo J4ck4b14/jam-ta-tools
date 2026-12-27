@@ -17,7 +17,7 @@ from .rules import (
 from .export_profiles import EXPORT_PROFILES, get_export_profile, export_profile_items, export_extension, export_format
 from .uv_layout import analyze_uv_layout, summarize_island_texel_density
 from .modular import Bounds3, snap_scalar, snap_vector, multiple_delta, analyze_modular_bounds, bounds_anchor, bounds_scale_factors, make_attachment_name
-from .export_plan import build_export_plan, format_export_plan
+from .export_plan import build_export_plan, format_export_plan, check_batch_plans
 from .asset_sets import (
     AssetMemberSpec, ROLE_RENDER, ROLE_LOD, ROLE_COLLISION, ROLE_SOCKET, ROLE_SKELETON, ROLE_HELPER,
     infer_asset_member, canonical_root_from_members, normalize_member_for_root, analyze_asset_set,
@@ -74,6 +74,7 @@ __all__ = [
     "make_attachment_name",
     "build_export_plan",
     "format_export_plan",
+    "check_batch_plans",
     "AssetMemberSpec",
     "ROLE_RENDER",
     "ROLE_LOD",
@@ -87,4 +88,4 @@ __all__ = [
     "analyze_asset_set",
 ]
 
-__version__ = "2.4.0"
+__version__ = "2.5.0"

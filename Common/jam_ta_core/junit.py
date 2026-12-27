@@ -10,7 +10,7 @@ from .models import AssetReport
 
 def build_junit_xml(reports: Iterable[AssetReport], suite_name: str = "JAM TA Tools") -> str:
     reports = list(reports)
-    failures = sum(report.error_count for report in reports)
+    failures = sum(report.error_count for report in reports) if reports else 1
     tests = max(1, sum(max(1, len(report.issues)) for report in reports))
     suite = ET.Element("testsuite", {
         "name": suite_name,
@@ -20,7 +20,8 @@ def build_junit_xml(reports: Iterable[AssetReport], suite_name: str = "JAM TA To
     })
 
     if not reports:
-        ET.SubElement(suite, "testcase", {"name": "No assets", "classname": "jam.validation"})
+        case = ET.SubElement(suite, "testcase", {"name": "No assets", "classname": "jam.validation"})
+        ET.SubElement(case, "failure", {"message": "No mesh assets validated", "type": "empty"})
 
     for report in reports:
         if not report.issues:
