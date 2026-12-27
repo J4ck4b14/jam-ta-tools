@@ -12,7 +12,10 @@ A feature is considered host-tested only when native host code is run against a 
 | Reference buffer cost and render-vertex splits | Unit tests | Cube counts; estimates are not compared to GPU allocation | Engine bridge not run |
 | Modular dimensions and placement | Unit tests | Known 100 cm cube shifted 25 cm | Not run |
 | Asset Set membership and LOD reduction | Unit tests | Two equal-cost LODs, convex cube | Not run |
-| Conservative scale application | — | World geometry and selection preserved on simple cube; shared mesh/modifier rejected | Not run |
+| Conservative scale application | — | World geometry and selection preserved; shared mesh/modifier, hidden/negative/delta transforms excluded; stale preview refuses all; before/after report | Not run |
+| Worklist | — | Filtering preserves original indices; operator registration and repair/report execution | Full interactive dialog and Undo require manual acceptance |
+| Model handoff | Hash, stale/missing/malformed/legacy pair and source warning/error gates | Real FBX pair checked | Not an importer test |
+| Benchmark | Summary and CLI evidence | Native fixtures with five targeted rules, positive-scale repairs, geometry/UV invariants and sample FBX handoff; CI smoke | Not run |
 | Batch target preview/preflight | Duplicate/case collisions, invalid names, OBJ material companion, directory conflicts | Existing output retained; duplicate prefix blocks all writes | Maya adapter changed, not run |
 | FBX export and metadata | Sidecar schema/serialization | Native FBX roundtrip, triangle/UV counts; batch files and restored matrices/selection | Not run |
 | OBJ and GLB | Preset format/extension | Native export and reimport of simple mesh | Not run |
@@ -37,6 +40,7 @@ Native Blender tests (no source scenes changed):
 ```bash
 blender -b --factory-startup --python-exit-code 5 --python tests/host/blender_suite.py
 python tests/host/check_batch_blender.py
+python scripts/benchmark.py --sizes 10 50 --repeat 1 --export-count 4 --output bench-smoke
 ```
 
 Use `--blender /path/to/blender` for the batch test if necessary. To exercise the packaged add-on's scripts instead of repository imports, extract the Blender ZIP to a temporary directory, then set the environment variable `JAM_BLENDER_PACKAGE` to that directory before running `blender_suite.py`. Tests register/unregister the actual package code in a background editor, not in an open production scene.
@@ -81,4 +85,4 @@ For the engine tests, use the generated clean fixture: export it through Easy Ex
 
 ## CI and measuring performance
 
-The workflow checks core tests, archive integrity and expected package members, and runs an installed Blender binary in a separate job. Maya/Unity/Unreal require different licensed/installed executables; absent hosts never count as a pass. Review logs and skipped cases before citing results. No speed-up percentage is claimed. Batch reports expose elapsed seconds per scene and a count of findings; if measuring time saved, compare an actual manual workflow with a repeatable batch workflow on the same scenes and hardware, and report both setup and review time, not just runtime.
+The workflow checks core tests, archive integrity and expected package members, and runs an installed Blender binary in a separate job. Maya/Unity/Unreal require different licensed/installed executables; absent hosts never count as a pass. Review logs and skipped cases before citing results. No speed-up percentage is claimed. See [benchmark methodology](BENCHMARK.md) and its raw JSON/log output. Batch reports expose elapsed seconds per scene and a count of findings; if measuring time saved, compare an actual manual workflow with a repeatable batch workflow on the same scenes and hardware, and report both setup and review time, not just runtime.

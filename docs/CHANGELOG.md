@@ -1,3 +1,12 @@
+# Development changes — 3.0.0
+
+- Blender: searchable/paged Asset Doctor worklist, per-asset/selection/scene repair previews, scope revalidation and historical comparison report.
+- More restrictive positive-scale eligibility; hidden, shared, constrained, animated and delta-transform assets are excluded.
+- Model/sidecar SHA-256 and size verification with a read-only handoff CLI.
+- Repeatable native Blender benchmark, known expected findings, geometry/UV integrity checks, export sample, per-process timing/RSS, manual timing template, CI smoke.
+- Host-level regression cases for stale plans, exclusions, issue filtering, report generation and pair integrity.
+- Maya, Unity and Unreal remain preview integrations; no host certification or measured human time saved.
+
 # Development changes — 2.5.0
 
 - Blender Asset Doctor can inspect the active scene or selection; JSON includes all findings, refreshed for the current scope.
