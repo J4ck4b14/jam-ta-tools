@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-VERSION = "2.5.0"
+VERSION = "3.0.0"
 DIST = ROOT / "dist"
 CORE = ROOT / "Common" / "jam_ta_core"
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
