@@ -4482,7 +4482,7 @@ class JAMTAToolsUI(object):
             write_report_json(
                 path,
                 reports,
-                suite_version="2.5.0",
+                suite_version="3.0.0",
                 metadata={
                     "host": "Maya",
                     "profile": self.get_asset_doctor_profile_id(),
@@ -5087,7 +5087,7 @@ class JAMTAToolsUI(object):
                         reports,
                         source_host="Maya",
                         profile_id=self.get_asset_doctor_profile_id(),
-                        suite_version="2.5.0",
+                        suite_version="3.0.0",
                         metadata={"export_mode": "asset_set"},
                         asset_set=maya_asset_set_sidecar_data(analysis),
                         export_profile_id=self.get_export_profile_id(),
@@ -5451,7 +5451,7 @@ class JAMTAToolsUI(object):
                             [report],
                             source_host="Maya",
                             profile_id=self.get_asset_doctor_profile_id(),
-                            suite_version="2.5.0",
+                            suite_version="3.0.0",
                             export_profile_id=self.get_export_profile_id(),
                         )
 
@@ -5498,7 +5498,7 @@ class JAMTAToolsUI(object):
                         reports,
                         source_host="Maya",
                         profile_id=self.get_asset_doctor_profile_id(),
-                        suite_version="2.5.0",
+                        suite_version="3.0.0",
                         export_profile_id=self.get_export_profile_id(),
                     )
 
