@@ -1,5 +1,9 @@
 # JAM TA Tools
 
+[![Core Tests and Packaging](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml/badge.svg)](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml)
+
+**Development builds:** Download the validated packages from the latest successful [CI run](https://github.com/J4ck4b14/jam-ta-tools/actions/workflows/ci.yml) (sign in to GitHub to download artifacts). CI runs the host-independent Python tests, builds the five distribution ZIPs and checks archive integrity; it does not run the DCC applications or game engines themselves.
+
 JAM TA Tools is a technical-art toolkit for game-asset validation, authoring and export across **Maya** and **Blender**, with verification bridges for **Unity** and **Unreal Engine**.
 
 The DCC tools share a host-independent Python core for profiles, reporting, mesh and UV analysis, Asset Sets, export planning and `.jammeta.json` sidecars. Maya and Blender handle scene-specific work with their native APIs, while the engine bridges compare the exported expectations with the asset that was actually imported.
@@ -39,7 +43,7 @@ jam-ta-tools/
 
 ## Installation
 
-The recommended installation path is to download the package for the application you use from **GitHub Releases**. The repository itself is the development source tree.
+Download the package for your application from a successful CI run, or build it locally using the instructions below. The repository itself is the development source tree.
 
 ### Maya
 
