@@ -1,7 +1,7 @@
 """Headless Asset Doctor entry point for Blender.
 
 Example:
-    blender -b asset.blend --python jam_validate_blend.py -- \
+    blender -b asset.blend --python-exit-code 5 --python jam_validate_blend.py -- \
         --profile UNREAL_STATIC --output report.json --junit report.xml
 """
 
@@ -18,7 +18,7 @@ if SCRIPT_DIR not in sys.path:
     sys.path.insert(0, SCRIPT_DIR)
 
 import ta_tools  # noqa: E402
-from jam_ta_core import load_profiles_json, load_rule_module, write_junit_xml, write_report_json  # noqa: E402
+from jam_ta_core import PROFILES, load_profiles_json, load_rule_module, write_junit_xml, write_report_json  # noqa: E402
 
 
 def _arguments():
@@ -39,6 +39,8 @@ def main() -> int:
     args = _arguments()
     if args.profiles:
         load_profiles_json(os.path.abspath(args.profiles))
+    if args.profile not in PROFILES:
+        raise ValueError("Unknown validation profile: " + args.profile)
     for rule_file in args.rules:
         load_rule_module(rule_file)
     if not hasattr(bpy.types.Scene, "ta_profile_id"):
@@ -49,13 +51,13 @@ def main() -> int:
     if args.selected:
         objects = [obj for obj in bpy.context.selected_objects if obj.type == "MESH"]
     else:
-        objects = [obj for obj in bpy.data.objects if obj.type == "MESH"]
+        objects = [obj for obj in scene.objects if obj.type == "MESH"]
 
     reports = [ta_tools.ta_asset_doctor_analyze_object(bpy.context, obj) for obj in objects]
     write_report_json(
         os.path.abspath(args.output),
         reports,
-        suite_version="2.4.0",
+        suite_version="2.5.0",
         metadata={"host": "Blender", "profile": args.profile, "headless": True},
     )
     if args.junit:
@@ -64,6 +66,9 @@ def main() -> int:
     errors = sum(report.error_count for report in reports)
     warnings = sum(report.warning_count for report in reports)
     print("[JAM TA] validated {0} mesh(es): {1} error(s), {2} warning(s)".format(len(reports), errors, warnings))
+    if not reports:
+        print("[JAM TA] No mesh assets validated")
+        return 4
     if errors:
         return 2
     if warnings and args.warnings_as_errors:
