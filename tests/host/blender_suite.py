@@ -117,6 +117,81 @@ class AssetDoctor(unittest.TestCase):
         obj.modifiers.new("Bevel", "BEVEL")
         self.assertFalse(ta.ta_can_apply_scale_safely(obj))
 
+    def test_repair_preview_stale_selection_refuses_all(self):
+        first = cube("SM_First")
+        first.scale.x = 2
+        second = cube("SM_Second")
+        second.scale.y = 3
+        first.select_set(True)
+        bpy.context.view_layer.update()
+        plan = ta.ta_repair_plan(bpy.context, "SELECTION")
+        self.assertEqual(len(plan["eligible"]), 2)
+        second.select_set(False)
+        with self.assertRaisesRegex(ValueError, "stale"):
+            ta.ta_apply_repair_plan(bpy.context, plan)
+        self.assertEqual(tuple(first.scale), (2, 1, 1))
+        self.assertEqual(tuple(second.scale), (1, 3, 1))
+
+    def test_scene_repair_reports_exclusions_and_preserves_geometry(self):
+        good = cube("SM_Positive")
+        good.scale = (2, 3, 4)
+        hidden = cube("SM_Hidden")
+        hidden.scale.x = 2
+        hidden.hide_set(True)
+        negative = cube("SM_Negative")
+        negative.scale.x = -1
+        delta = cube("SM_Delta")
+        delta.scale.x = 2
+        delta.delta_scale.y = 2
+        bpy.context.view_layer.update()
+        before = [tuple(good.matrix_world @ v.co) for v in good.data.vertices]
+        uvs = [tuple(loop.uv) for loop in good.data.uv_layers.active.data]
+        selection = {obj.name for obj in bpy.context.selected_objects}
+        plan = ta.ta_repair_plan(bpy.context, "SCENE")
+        self.assertEqual([x["object"] for x in plan["eligible"]], [good.name])
+        self.assertEqual({x["object"] for x in plan["skipped"]}, {hidden.name, negative.name, delta.name})
+        result = ta.ta_apply_repair_plan(bpy.context, plan)
+        bpy.context.view_layer.update()
+        self.assertEqual(result["outcomes"][0]["status"], "RESOLVED")
+        self.assertEqual(result["before"]["warnings"] - result["after"]["warnings"], 1)
+        self.assertEqual(result["before"]["errors"], result["after"]["errors"])
+        self.assertEqual([tuple(good.matrix_world @ v.co) for v in good.data.vertices], before)
+        self.assertEqual([tuple(loop.uv) for loop in good.data.uv_layers.active.data], uvs)
+        self.assertEqual({obj.name for obj in bpy.context.selected_objects}, selection)
+        self.assertEqual(hidden.scale.x, 2)
+        self.assertEqual(negative.scale.x, -1)
+        self.assertEqual(delta.scale.x, 2)
+        hidden.hide_set(False)
+
+    def test_repair_operator_writes_comparison_report(self):
+        obj = cube("SM_RepairReport")
+        obj.scale.x = 2
+        bpy.context.view_layer.update()
+        self.assertIn("FINISHED", bpy.ops.ta.asset_doctor_fix_safe(scope="SELECTION"))
+        self.assertEqual(tuple(obj.scale), (1, 1, 1))
+        with tempfile.TemporaryDirectory() as folder:
+            target = Path(folder) / "repair.json"
+            bpy.context.scene.ta_repair_report_path = str(target)
+            self.assertIn("FINISHED", bpy.ops.ta.asset_doctor_export_repair())
+            document = json.loads(target.read_text())
+            self.assertEqual(document["schema"], "jam-ta-tools.repair-report.v1")
+            self.assertEqual(document["outcomes"][0]["status"], "RESOLVED")
+            self.assertEqual(document["before"]["warnings"] - document["after"]["warnings"], 1)
+            saved = target.read_bytes()
+            self.assertIn("CANCELLED", bpy.ops.ta.asset_doctor_export_repair())
+            self.assertEqual(target.read_bytes(), saved)
+
+    def test_worklist_filters_keep_original_indices(self):
+        clean = cube("SM_Clean")
+        positive = cube("SM_Positive")
+        positive.scale.x = 2
+        negative = cube("SM_Negative")
+        negative.scale.x = -1
+        results = [report(clean), report(positive), report(negative)]
+        self.assertEqual([i for i, _ in ta.ta_filter_worklist(results, "FIXABLE")], [1])
+        self.assertEqual([i for i, _ in ta.ta_filter_worklist(results, "ERROR", "negative")], [2])
+        self.assertEqual([i for i, _ in ta.ta_filter_worklist(results, "ALL", "clean")], [0])
+
     def test_fbx_export_import_and_sidecar(self):
         obj = cube("SM_RoundTrip")
         result = report(obj)
@@ -125,6 +200,8 @@ class AssetDoctor(unittest.TestCase):
             ta.ta_export_selected_file(filename, "GENERIC_FBX")
             sidecar = write_export_sidecar(filename, [result], "Blender", "GENERIC_GAME")
             data = json.loads(Path(sidecar).read_text())
+            from jam_ta_core.sidecar import verify_export_pair
+            self.assertEqual(verify_export_pair(filename)["status"], "MATCH")
             bpy.data.objects.remove(obj, do_unlink=True)
             self.assertIn("FINISHED", bpy.ops.import_scene.fbx(filepath=filename))
             meshes = [o for o in bpy.context.selected_objects if o.type == "MESH"]
