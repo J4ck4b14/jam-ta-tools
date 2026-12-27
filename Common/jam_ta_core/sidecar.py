@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import hashlib
+from pathlib import Path
 from datetime import datetime, timezone
 from typing import Iterable, Dict, Any
 
@@ -16,7 +18,7 @@ def build_export_sidecar(
     reports: Iterable[AssetReport],
     source_host: str,
     profile_id: str,
-    suite_version: str = "2.5.0",
+    suite_version: str = "3.0.0",
     metadata: Dict[str, Any] | None = None,
     asset_set: Dict[str, Any] | None = None,
     export_profile_id: str | None = None,
@@ -114,7 +116,7 @@ def write_export_sidecar(
     reports: Iterable[AssetReport],
     source_host: str,
     profile_id: str,
-    suite_version: str = "2.5.0",
+    suite_version: str = "3.0.0",
     metadata: Dict[str, Any] | None = None,
     asset_set: Dict[str, Any] | None = None,
     export_profile_id: str | None = None,
@@ -130,4 +132,67 @@ def write_export_sidecar(
         asset_set=asset_set,
         export_profile_id=export_profile_id,
     )
+    # Bind metadata to the bytes actually delivered. Legacy callers constructing
+    # a sidecar without a model remain supported, but cannot pass integrity verification.
+    model = Path(export_file)
+    if model.is_file():
+        document["artifact"] = fingerprint_model(model)
     return write_json_atomic(path, document)
+
+
+def fingerprint_model(path):
+    """Streaming digest and size of the primary model, not its dependencies."""
+    digest = hashlib.sha256()
+    size = 0
+    with Path(path).open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            size += len(chunk)
+            digest.update(chunk)
+    return {"size_bytes": size, "sha256": digest.hexdigest()}
+
+
+def verify_export_pair(model_path):
+    """Detect missing, stale or corrupt primary-model/sidecar pairs.
+
+    A digest match does not establish authenticity, importer compatibility,
+    geometry integrity or the contents of any companion textures/materials.
+    """
+    import json
+    model = Path(model_path)
+    sidecar = Path(sidecar_path_for_export(str(model)))
+    result = {"file": str(model), "status": "INVALID", "detail": ""}
+    def fail(status, message):
+        result.update(status=status, detail=message)
+        return result
+    if not model.is_file() or model.is_symlink():
+        return fail("MISSING_MODEL", "Expected a regular model file")
+    if not sidecar.is_file() or sidecar.is_symlink():
+        return fail("MISSING_SIDECAR", "Expected a regular sibling .jammeta.json")
+    try:
+        document = json.loads(sidecar.read_text(encoding="utf-8"))
+        if document["schema"] != "jam-ta-tools.export-sidecar.v3":
+            return fail("INVALID", "Unexpected sidecar schema")
+        if document["export_file"] != model.name:
+            return fail("MISMATCH", "Sidecar refers to a different filename")
+        assets = document["assets"]
+        if not isinstance(assets, list) or not assets or any(not isinstance(asset, dict) for asset in assets):
+            return fail("INVALID", "No valid source asset records")
+        if any(type(asset.get(field)) is not int or asset[field] < 0
+               for asset in assets for field in ("error_count", "warning_count")):
+            return fail("INVALID", "Invalid source issue counts")
+        errors = sum(asset["error_count"] for asset in assets)
+        warnings = sum(asset["warning_count"] for asset in assets)
+        result.update(source_errors=errors, source_warnings=warnings)
+        binding = document.get("artifact")
+        if binding is None:
+            return fail("UNBOUND", "Legacy metadata has no model fingerprint; re-export")
+        if (not isinstance(binding, dict) or type(binding.get("size_bytes")) is not int
+                or binding["size_bytes"] <= 0 or not isinstance(binding.get("sha256"), str)
+                or len(binding["sha256"]) != 64
+                or any(c not in "0123456789abcdef" for c in binding["sha256"])):
+            return fail("INVALID", "Invalid model fingerprint")
+        if fingerprint_model(model) != binding:
+            return fail("MISMATCH", "Model size or SHA-256 differs from exported metadata")
+        return fail("MATCH", "Primary model bytes match the sidecar")
+    except (OSError, ValueError, TypeError, KeyError) as exc:
+        return fail("INVALID", str(exc))
