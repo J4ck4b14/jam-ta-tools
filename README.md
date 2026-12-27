@@ -4,7 +4,7 @@
 
 Technical-art tools for the repetitive work between modelling an asset and handing it off to a game project: find problems, fix straightforward cases, check export targets and review the exported files.
 
-**Development version 2.5.0.** The current evidence is strongest for the shared Python core and Blender. Maya, Unity and Unreal integrations remain available for evaluation, but their host-level compatibility has not been established by the automated tests. See [the evidence matrix](docs/TESTING.md) before relying on any workflow.
+**Development version 3.0.0.** The current evidence is strongest for the shared Python core and Blender. Maya, Unity and Unreal integrations remain available for evaluation, but their host-level compatibility has not been established by the automated tests. See [the evidence matrix](docs/TESTING.md) before relying on any workflow.
 
 ## What to use it for
 
@@ -12,8 +12,8 @@ Technical-art tools for the repetitive work between modelling an asset and handi
 |---|---|
 | Find problems before export | Asset Doctor: inspect selected meshes or the active Blender scene, select reported components, review the profile's severity rules. |
 | Review an entire asset library | Batch audit: scan folders of saved scenes, collect JSON/JUnit reports and a prioritised CSV of findings, without saving changes to the scenes. |
-| Clean up a simple static asset | Apply eligible positive scales; shared meshes, hierarchies, modifiers, animation and other unsupported cases are excluded from Blender's automatic fix. |
-| Hand off several assets | Preview target names and conflicts, export the selection or one file per mesh, and optionally write companion metadata. |
+| Clean up a simple static asset | Filter and page through the worklist; preview positive-scale repairs on one asset, the selection or scene. Revalidate before changes; inspect before/after counts and export the repair record. |
+| Hand off several assets | Preview export targets and conflicts; write sidecar metadata bound to primary model bytes, then verify the pair before import. |
 | Investigate resource use | Inspect triangle counts, estimated render-vertex splits, texel density, texture inventory and reference buffer costs. Estimates are not measurements of runtime performance. |
 
 The toolkit does not guarantee that an asset is production-ready, compliant with an engine's importer or optimal for a target platform. Profiles are starting points, not studio standards.
@@ -26,11 +26,11 @@ Build the distribution from source with Python 3.10+:
 python build_release.py
 ```
 
-Install `dist/JAM_TA_Tools_Blender_2.5.0.zip` via **Edit → Preferences → Add-ons → Install from Disk** (Blender 4.2+ extension format; automated host checks target Blender 4.3.2). Enable JAM TA Tools, open the 3D Viewport sidebar with **N**, and open the **TA Tools** tab.
+Install `dist/JAM_TA_Tools_Blender_3.0.0.zip` via **Edit → Preferences → Add-ons → Install from Disk** (Blender 4.2+ extension format; automated host checks target Blender 4.3.2). Enable JAM TA Tools, open the 3D Viewport sidebar with **N**, and open the **TA Tools** tab.
 
 1. In Object Mode, select a mesh or choose **Scene** in **Asset Doctor**.
 2. Select a validation profile. Inspect errors first; information and warnings may be intentional.
-3. For eligible simple meshes, use **Fix selected safe issues**. Recheck the result before continuing. Component-selection tools are available for inspection.
+3. Filter the worklist by severity, rule or asset; page through results. Choose **Repair selection…**, **Repair scene…** or preview a single asset. Review exclusions, confirm, then examine the before/after record. Only positive-scale application is automated; inspect the result in context and use Blender Undo if necessary.
 4. Save the JSON report if you need to share the findings.
 5. In **Easy Export**, set your folder, format and batch options. Preview before exporting. Keep overwrite disabled unless you intend to replace existing output.
 
@@ -58,11 +58,29 @@ For stricter pipelines add `--warnings-as-errors` and use the exit code: **0** p
 
 See [usage and recipes](docs/WORKFLOWS.md) for individual headless commands, configuration, and troubleshooting.
 
+## Verify an export handoff
+
+For exports made with metadata enabled in 3.0, check that the primary model has not changed since its sidecar was written:
+
+```bash
+python scripts/verify_handoff.py ./exports --output handoff-check.json
+```
+
+This checks filenames, source-reported errors and SHA-256/size of model bytes, not whether Unity or Unreal imported correctly. Use `--warnings-as-errors` for a stricter gate. A missing, malformed, mismatched or legacy unbound sidecar fails the integrity gate; re-export legacy pairs. Textures, OBJ MTL files and other external dependencies are not hashed. A checksum is not a signature.
+
+## Reproduce the benchmark
+
+```bash
+python scripts/benchmark.py --sizes 10 50 250 1000 --repeat 3 --output benchmark-run --save-fixtures
+```
+
+This starts a fresh Blender instance per trial, generates seven repeating fixture types with independently specified expected findings, checks five rule IDs, previews/executes eligible repairs, compares world-space vertices/topology/UVs and verifies up to ten actual FBX/sidecar pairs. It records timings, selected-rule false positives/negatives and peak process RSS where available. CI uses a smaller reproducible smoke run. See [benchmark methodology](docs/BENCHMARK.md) for what the measurements mean and the human timing protocol. No manual time saving is claimed.
+
 ## Installation for other hosts
 
 These integrations are provided as development previews. Source builds are not proof that the host package loads or that its APIs are compatible. Test them in a disposable project first.
 
-- **Maya:** extract `JAM_TA_Tools_Maya_2.5.0.zip` into your Maya modules directory. Restart; in the Python Script Editor run `import ta_tools; ta_tools.show()`. See [Maya setup](docs/WORKFLOWS.md#maya).
+- **Maya:** extract `JAM_TA_Tools_Maya_3.0.0.zip` into your Maya modules directory. Restart; in the Python Script Editor run `import ta_tools; ta_tools.show()`. See [Maya setup](docs/WORKFLOWS.md#maya).
 - **Unity:** extract the Unity ZIP. In Package Manager, add the package from disk using `com.jam.ta-tools/package.json`. See [Unity bridge](Unity/com.jam.ta-tools/Documentation~/index.md).
 - **Unreal:** extract the Unreal ZIP into `<Project>/Plugins`, build in an appropriate C++ editor project and enable the plugin. See [Unreal bridge](Unreal/JAMTATools/README.md).
 
@@ -76,6 +94,7 @@ python build_release.py
 python scripts/check_packages.py
 blender -b --factory-startup --python-exit-code 5 --python tests/host/blender_suite.py
 python tests/host/check_batch_blender.py
+python scripts/benchmark.py --sizes 10 50 --repeat 1 --output bench-smoke
 ```
 
 The Python tests exercise independent calculations and workflow contracts. Blender integration tests generate disposable geometry, use native host operations and verify actual output files, not just mock API calls. The batch integration test checks real CLI outcomes, generated reports and unchanged source-file hashes. CI runs the core and packaging checks and has a dedicated Blender host job; it does not run Maya, Unity or Unreal.

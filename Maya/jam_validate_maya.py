@@ -61,7 +61,7 @@ def main() -> int:
         write_report_json(
             os.path.abspath(args.output),
             reports,
-            suite_version="2.5.0",
+            suite_version="3.0.0",
             metadata={"host": "Maya", "profile": args.profile, "headless": True},
         )
         if args.junit:

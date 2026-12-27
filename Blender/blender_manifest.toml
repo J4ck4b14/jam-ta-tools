@@ -1,7 +1,7 @@
 schema_version = "1.0.0"
 
 id = "jam_ta_tools"
-version = "2.5.0"
+version = "3.0.0"
 name = "JAM TA Tools"
 tagline = "Profile-aware game asset validation and technical art utilities"
 maintainer = "Juan Abia Merino"

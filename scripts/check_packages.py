@@ -22,6 +22,8 @@ def main():
             "JAMTATools/Source/JAMTATools/Private/JAMTASkeletalMeshValidator.cpp"]),
         f"{source}_Source.zip": (None, [f"{source}/README.md", f"{source}/scripts/audit_assets.py",
             f"{source}/tests/host/blender_suite.py", f"{source}/tests/host/check_batch_blender.py",
+            f"{source}/scripts/benchmark.py", f"{source}/scripts/verify_handoff.py",
+            f"{source}/tests/host/benchmark_blender.py", f"{source}/tests/test_handoff.py",
             f"{source}/docs/TESTING.md"]),
     }
     for name, (prefix, required) in expected.items():

@@ -88,4 +88,4 @@ __all__ = [
     "analyze_asset_set",
 ]
 
-__version__ = "2.5.0"
+__version__ = "3.0.0"

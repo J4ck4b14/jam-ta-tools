@@ -14,7 +14,7 @@ from .models import AssetReport, json_data
 
 def build_report_document(
     reports: Iterable[AssetReport],
-    suite_version: str = "2.5.0",
+    suite_version: str = "3.0.0",
     metadata: Dict[str, Any] | None = None,
 ) -> Dict[str, Any]:
     reports = list(reports)
@@ -33,7 +33,7 @@ def build_report_document(
 def write_report_json(
     path: str,
     reports: Iterable[AssetReport],
-    suite_version: str = "2.5.0",
+    suite_version: str = "3.0.0",
     metadata: Dict[str, Any] | None = None,
 ) -> str:
     document = build_report_document(reports, suite_version=suite_version, metadata=metadata)
