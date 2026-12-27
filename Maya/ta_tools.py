@@ -70,6 +70,7 @@ from jam_ta_core import (
     make_attachment_name,
     build_export_plan,
     format_export_plan,
+    check_batch_plans,
     analyze_uv_layout,
     summarize_island_texel_density,
 )
@@ -1277,7 +1278,7 @@ def export_selected_file(
 
     export_profile = get_export_profile(export_profile_id)
     file_format = export_format(export_profile_id)
-    filepath = os.path.normpath(os.path.join(export_folder, export_name + export_extension(export_profile_id)))
+    filepath = build_export_plan(export_folder, export_name, export_profile_id, write_sidecar=False)["filepath"]
 
     heatmapped = [obj for obj in meshes if maya_has_td_heatmap(obj)]
     for obj in heatmapped:
@@ -4481,7 +4482,7 @@ class JAMTAToolsUI(object):
             write_report_json(
                 path,
                 reports,
-                suite_version="2.4.0",
+                suite_version="2.5.0",
                 metadata={
                     "host": "Maya",
                     "profile": self.get_asset_doctor_profile_id(),
@@ -4594,7 +4595,7 @@ class JAMTAToolsUI(object):
             plan = build_export_plan(export_folder, base_name, profile_id, names, write_sidecar)
             message = format_export_plan(plan)
             cmds.text(self.controls["export_preview"], edit=True, label=message)
-            if plan.get("has_conflict") and not cmds.checkBox(self.controls["overwrite_existing"], query=True, value=True):
+            if check_batch_plans([plan], bool(cmds.checkBox(self.controls["overwrite_existing"], query=True, value=True))):
                 self.set_status("Target exists; enable overwrite to replace it.")
             else:
                 self.set_status(message)
@@ -5047,7 +5048,7 @@ class JAMTAToolsUI(object):
                 export_folder, root, self.get_export_profile_id(),
                 [_short_name(node) for node in nodes], write_sidecar,
             )
-            if plan.get("has_conflict") and not cmds.checkBox(self.controls["overwrite_existing"], query=True, value=True):
+            if check_batch_plans([plan], bool(cmds.checkBox(self.controls["overwrite_existing"], query=True, value=True))):
                 raise RuntimeError("Export or sidecar target already exists; enable overwrite or change the target")
             original_selection = cmds.ls(selection=True, long=True) or []
             moved = {}
@@ -5086,7 +5087,7 @@ class JAMTAToolsUI(object):
                         reports,
                         source_host="Maya",
                         profile_id=self.get_asset_doctor_profile_id(),
-                        suite_version="2.4.0",
+                        suite_version="2.5.0",
                         metadata={"export_mode": "asset_set"},
                         asset_set=maya_asset_set_sidecar_data(analysis),
                         export_profile_id=self.get_export_profile_id(),
@@ -5416,16 +5417,15 @@ class JAMTAToolsUI(object):
 
             if batch_mode:
                 exported = []
-                if not overwrite_existing:
-                    conflicts = []
-                    for obj in meshes:
-                        count = get_mesh_metric(obj, mode, count_material_splits=count_splits)
-                        name = self._export_name_for(obj, count, auto_prefix)
-                        plan = build_export_plan(export_folder, name, self.get_export_profile_id(), [_short_name(obj)], write_sidecar)
-                        if plan.get("has_conflict"):
-                            conflicts.append(plan["filepath"])
-                    if conflicts:
-                        raise RuntimeError("Batch export blocked: {0} target file(s) already exist".format(len(conflicts)))
+                plans = []
+                for obj in meshes:
+                    count = get_mesh_metric(obj, mode, count_material_splits=count_splits)
+                    name = self._export_name_for(obj, count, auto_prefix)
+                    plans.append(build_export_plan(export_folder, name, self.get_export_profile_id(),
+                                                   [_short_name(obj)], write_sidecar))
+                conflicts = check_batch_plans(plans, overwrite_existing)
+                if conflicts:
+                    raise RuntimeError("Batch export blocked: " + "; ".join(conflicts[:3]))
 
                 for obj in meshes:
                     count = get_mesh_metric(
@@ -5451,7 +5451,7 @@ class JAMTAToolsUI(object):
                             [report],
                             source_host="Maya",
                             profile_id=self.get_asset_doctor_profile_id(),
-                            suite_version="2.4.0",
+                            suite_version="2.5.0",
                             export_profile_id=self.get_export_profile_id(),
                         )
 
@@ -5475,7 +5475,7 @@ class JAMTAToolsUI(object):
                     export_folder, export_name, self.get_export_profile_id(),
                     [_short_name(obj) for obj in meshes], write_sidecar,
                 )
-                if plan.get("has_conflict") and not overwrite_existing:
+                if check_batch_plans([plan], overwrite_existing):
                     raise RuntimeError("Export or sidecar target already exists; enable overwrite or change the target")
 
                 filepath = export_selected_file(
@@ -5498,7 +5498,7 @@ class JAMTAToolsUI(object):
                         reports,
                         source_host="Maya",
                         profile_id=self.get_asset_doctor_profile_id(),
-                        suite_version="2.4.0",
+                        suite_version="2.5.0",
                         export_profile_id=self.get_export_profile_id(),
                     )
 
